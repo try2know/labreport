@@ -14,7 +14,7 @@ from .llm import LLMConfig
 from .spec import BuildResult, build_from_spec, check_spec_file
 from .styles import StyleProfile
 
-__version__ = "0.2.4"
+__version__ = "0.2.5"
 
 __all__ = [
     "BuildResult",

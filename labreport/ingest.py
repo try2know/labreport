@@ -1078,9 +1078,9 @@ def ingest_workspace(
             continue
         item = {
             "path": a["path"],
-            "caption": a.get("caption", ""),
+            "caption": redact_private_text(a.get("caption", ""))[:160],
             "context": redact_private_text(a.get("context_before") or a.get("context_after") or "")[:160],
-            "source": a.get("source", ""),
+            "source": redact_private_text(a.get("source", "")),
         }
         if a.get("page"):
             item["page"] = a["page"]
@@ -1099,7 +1099,11 @@ def ingest_workspace(
         "content_overview": content_overview,
         "figure_overview": figure_overview,
         "source_warnings": [
-            {"file": w["file"], "type": w["type"], "message": w["message"]}
+            {
+                "file": redact_private_text(w["file"]),
+                "type": w["type"],
+                "message": redact_private_text(w["message"]),
+            }
             for w in warnings[:30]
         ],
     }

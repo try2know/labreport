@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -127,13 +128,19 @@ class Report:
         self.missing_placeholders = set() if no_cover else fill_placeholders(self.doc, meta)
         self._started = False
 
-        if meta:
-            title = meta.get("report_title")
-            author = meta.get("student_name")
-            if title:
-                self.doc.core_properties.title = str(title)
-            if author:
-                self.doc.core_properties.author = str(author)
+        # Clear python-docx template metadata (author/comments/2013 timestamps)
+        # while preserving user-specified title and author from meta.
+        props = self.doc.core_properties
+        props.title = str(meta.get("report_title") or "") if meta else ""
+        props.author = str(meta.get("student_name") or "") if meta else ""
+        props.last_modified_by = ""
+        props.comments = ""
+        props.keywords = ""
+        props.subject = ""
+        props.category = ""
+        now = datetime.now(timezone.utc).replace(tzinfo=None)
+        props.created = now
+        props.modified = now
 
     # ------------------------------------------------------------------ ready
     def _ensure_started(self) -> bool:

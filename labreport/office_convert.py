@@ -38,8 +38,14 @@ $dst = $env:LR_DST
 $progid = $env:LR_PROGID
 $procName = $env:LR_PROC
 $before = @()
-if ($procName) { $before = @(Get-Process -Name $procName -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
+$owned = @()
+if ($procName) {
+  try { $before = @(Get-CimInstance Win32_Process -Filter "Name='$procName.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match '/AUTOMATION' } | ForEach-Object { $_.ProcessId }) } catch { $before = @() }
+}
 $app = New-Object -ComObject $progid
+if ($procName) {
+  try { $owned = @(Get-CimInstance Win32_Process -Filter "Name='$procName.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match '/AUTOMATION' -and $before -notcontains $_.ProcessId } | ForEach-Object { $_.ProcessId }) } catch { $owned = @() }
+}
 try {
   try { $app.Visible = $false } catch {}
   try { $app.DisplayAlerts = 0 } catch {}
@@ -55,9 +61,11 @@ try {
   try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($app) | Out-Null } catch {}
   try { [GC]::Collect(); [GC]::WaitForPendingFinalizers() } catch {}
   Start-Sleep -Milliseconds 300
-  if ($procName) {
-    $after = @(Get-Process -Name $procName -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-    foreach ($procId in $after) { if ($before -notcontains $procId) { try { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue } catch {} } }
+  foreach ($procId in $owned) {
+    try {
+      $p = Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue
+      if ($p -and $p.CommandLine -match '/AUTOMATION') { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }
+    } catch {}
   }
 }
 """
@@ -69,8 +77,14 @@ $dst = $env:LR_DST
 $progid = $env:LR_PROGID
 $procName = $env:LR_PROC
 $before = @()
-if ($procName) { $before = @(Get-Process -Name $procName -ErrorAction SilentlyContinue | ForEach-Object { $_.Id }) }
+$owned = @()
+if ($procName) {
+  try { $before = @(Get-CimInstance Win32_Process -Filter "Name='$procName.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match '/AUTOMATION' } | ForEach-Object { $_.ProcessId }) } catch { $before = @() }
+}
 $app = New-Object -ComObject $progid
+if ($procName) {
+  try { $owned = @(Get-CimInstance Win32_Process -Filter "Name='$procName.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match '/AUTOMATION' -and $before -notcontains $_.ProcessId } | ForEach-Object { $_.ProcessId }) } catch { $owned = @() }
+}
 try {
   try { $app.Visible = -1 } catch {}
   try { $app.DisplayAlerts = 1 } catch {}
@@ -85,9 +99,11 @@ try {
   try { [System.Runtime.InteropServices.Marshal]::ReleaseComObject($app) | Out-Null } catch {}
   try { [GC]::Collect(); [GC]::WaitForPendingFinalizers() } catch {}
   Start-Sleep -Milliseconds 300
-  if ($procName) {
-    $after = @(Get-Process -Name $procName -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
-    foreach ($procId in $after) { if ($before -notcontains $procId) { try { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue } catch {} } }
+  foreach ($procId in $owned) {
+    try {
+      $p = Get-CimInstance Win32_Process -Filter "ProcessId=$procId" -ErrorAction SilentlyContinue
+      if ($p -and $p.CommandLine -match '/AUTOMATION') { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }
+    } catch {}
   }
 }
 """

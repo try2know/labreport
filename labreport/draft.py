@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import json
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +21,7 @@ from .ingest import ingest_workspace
 from .json_io import atomic_write_json, read_json
 from .json_schema import SpecValidationError, report_json_schema, validate_spec_data
 from .llm import extract_json
-from .retrieval import BM25Index, retrieve_excerpts, tokenize
+from .retrieval import BM25Index, redact_private_text, retrieve_excerpts, tokenize
 
 SECTION_CONTENT_TYPES = ("p", "plain", "ref", "bullets", "table", "figure", "code")
 _SECTION_DEF_NAMES = {
@@ -369,6 +371,35 @@ def make_local_outline(workdir: str | Path, force: bool = False) -> dict[str, An
     return outline
 
 
+def _redact_message_text(value: str) -> str:
+    """Final privacy guard for strings about to be sent to a model."""
+    if value.startswith("data:") or len(value) > 200_000:
+        return value  # base64 image data or oversized payload; never mangle image bytes
+    return redact_private_text(value)
+
+
+def _redact_messages(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Apply uniform redaction to every text part right before the LLM call."""
+    out: list[dict[str, Any]] = []
+    for message in messages:
+        content = message.get("content")
+        if isinstance(content, str):
+            out.append({**message, "content": _redact_message_text(content)})
+        elif isinstance(content, list):
+            parts = []
+            for item in content:
+                if isinstance(item, dict) and item.get("type") == "image_url":
+                    parts.append(item)
+                elif isinstance(item, dict) and item.get("type") == "text":
+                    parts.append({**item, "text": _redact_message_text(str(item.get("text", "")))})
+                else:
+                    parts.append(item)
+            out.append({**message, "content": parts})
+        else:
+            out.append(message)
+    return out
+
+
 def plan_workspace(
     workdir: str | Path,
     llm_client: Any,
@@ -409,7 +440,7 @@ def plan_workspace(
         if last_errors:
             user += "\n\n上一次大纲未通过本地校验。不要解释，重新输出完整 JSON。错误：\n- " + "\n- ".join(last_errors[:8])
         messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-        result = llm_client.complete(messages, schema=schema, purpose="outline_plan")
+        result = llm_client.complete(_redact_messages(messages), schema=schema, purpose="outline_plan")
         try:
             data = extract_json(result.text)
             validate_outline(data)
@@ -463,9 +494,10 @@ def _figure_entries(assets: list[dict[str, Any]], notes: dict[str, str]) -> list
             continue
         path = str(a.get("path", ""))
         note = notes.get(path, "")
-        caption = str(a.get("caption") or "").strip()
-        before = str(a.get("context_before") or "").strip()
-        after = str(a.get("context_after") or "").strip()
+        caption = redact_private_text(str(a.get("caption") or "").strip())
+        before = redact_private_text(str(a.get("context_before") or "").strip())
+        after = redact_private_text(str(a.get("context_after") or "").strip())
+        note = redact_private_text(notes.get(path, ""))
         if not (caption or note or before or after):
             continue
         context_parts = list(dict.fromkeys(p for p in (before, after) if p))
@@ -601,6 +633,9 @@ def prepare_contexts(workdir: str | Path, char_budget: int = 9000) -> list[Path]
                 "source_warnings 列出未能成功解析的材料（如旧版 Office 转换失败）；不得假装读过这些文件，相关部分只能用已知要求与通用知识描述，并在 unresolved_questions 中说明。",
             ],
         }
+        context["context_hash"] = hashlib.sha256(
+            json.dumps(context, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()
         target = workdir / "contexts" / f"{unit['id']}.json"
         atomic_write_json(target, context)
         out_paths.append(target)
@@ -710,7 +745,11 @@ def source_warnings(workdir: str | Path) -> list[dict[str, Any]]:
     result = []
     for w in manifest.get("warnings", []):
         if isinstance(w, dict) and w.get("message"):
-            result.append({"file": w.get("file", ""), "type": w.get("type", "warning"), "message": str(w["message"])})
+            result.append({
+                "file": redact_private_text(str(w.get("file", ""))),
+                "type": w.get("type", "warning"),
+                "message": redact_private_text(str(w["message"])),
+            })
     return result
 
 
@@ -770,6 +809,36 @@ def _assert_no_missing_placeholders(blocks: list[dict[str, Any]]) -> None:
         )
 
 
+def _section_hashes_path(workdir: Path) -> Path:
+    return workdir / "section_hashes.json"
+
+
+def _load_section_hashes(workdir: Path) -> dict[str, dict[str, str]]:
+    path = _section_hashes_path(workdir)
+    if not path.is_file():
+        return {}
+    try:
+        data = read_json(path)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _canonical_section_bytes(data: dict[str, Any]) -> bytes:
+    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+
+
+def _section_staleness(unit_id: str, context_hash: str, section_file: Path, hashes: dict[str, dict[str, str]]) -> str:
+    """Return fresh / stale / manual / unknown for an existing valid section."""
+    record = hashes.get(unit_id)
+    if not isinstance(record, dict) or not record.get("context_hash"):
+        return "unknown"
+    if record["context_hash"] == context_hash:
+        return "fresh"
+    current_sha = hashlib.sha256(section_file.read_bytes()).hexdigest()
+    return "stale" if record.get("section_sha256") == current_sha else "manual"
+
+
 def write_workspace(
     workdir: str | Path,
     llm_client: Any,
@@ -814,18 +883,33 @@ def write_workspace(
         "6) 若本节是实验总结/心得体会，直接以完成实验的学生第一人称口吻写一段自然的心得（对原理与流程的理解、容易出错的细节与原因、解决问题的思路与收获），结合本实验具体内容写，不写待补心得占位，也不编造过于具体的虚构事故或他人评价；"
         "7) provenance 写 mode（user_data/local_material/analysis/needs_input）、source_block_ids（从〔来源 ...〕里提取的 blk_ 编号）和简短 notes。内部 blk_ 编号只放 provenance，不要写进正文。"
     )
-    stats = {"generated": 0, "skipped": 0, "llm_calls": 0, "cached_responses": 0, "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    stats = {"generated": 0, "skipped": 0, "stale_rebuilt": 0, "stale_manual_kept": 0, "llm_calls": 0, "cached_responses": 0, "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    hashes = _load_section_hashes(workdir)
     for unit in units:
         target = workdir / "sections" / f"{unit['id']}.json"
         context = read_json(workdir / "contexts" / f"{unit['id']}.json")
+        ctx_hash = str(context.get("context_hash", ""))
         allowed = {a["path"] for a in context.get("allowed_assets", [])}
         width = float(context.get("content_width_cm", 14.6))
         if target.exists() and not force:
             try:
                 existing = read_json(target)
                 validate_section_for_unit(unit, existing, allowed_assets=allowed, content_width_cm=width)
-                stats["skipped"] += 1
-                continue
+                staleness = _section_staleness(unit["id"], ctx_hash, target, hashes)
+                if staleness == "manual":
+                    stats["stale_manual_kept"] += 1
+                    stats["skipped"] += 1
+                    print(
+                        f"提示：小节 {unit['id']} 的材料/大纲上下文已变化，但你手动修改过该小节，已保留；"
+                        "如需按新材料重写请加 --force-sections。",
+                        file=sys.stderr,
+                    )
+                    continue
+                if staleness == "stale":
+                    stats["stale_rebuilt"] += 1  # unmodified section: regenerate against fresh context
+                else:
+                    stats["skipped"] += 1
+                    continue
             except ValueError:
                 pass  # Corrupt or rule-breaking section file is regenerated, never trusted blindly.
         base_user = json.dumps(context, ensure_ascii=False)
@@ -849,7 +933,7 @@ def write_workspace(
                 messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
             # Transport/LLMError intentionally aborts here; completed sections are already on disk
             # and a subsequent `write` resumes them. Only content/schema errors trigger bounded retries.
-            result = llm_client.complete(messages, schema=schema, purpose=f"section:{unit['id']}")
+            result = llm_client.complete(_redact_messages(messages), schema=schema, purpose=f"section:{unit['id']}")
             if not getattr(result, "cached", False):
                 stats["llm_calls"] += 1
             else:
@@ -864,6 +948,11 @@ def write_workspace(
                 )
                 _assert_no_missing_placeholders(normalized["blocks"])
                 atomic_write_json(target, normalized)
+                hashes[unit["id"]] = {
+                    "context_hash": ctx_hash,
+                    "section_sha256": hashlib.sha256(_canonical_section_bytes(normalized)).hexdigest(),
+                }
+                atomic_write_json(_section_hashes_path(workdir), hashes)
                 stats["generated"] += 1
                 done = True
                 break
@@ -889,7 +978,10 @@ def check_sections(workdir: str | Path) -> dict[str, Any]:
     width = _cover_content_width(workdir)
     missing: list[str] = []
     invalid: list[dict[str, Any]] = []
+    stale: list[str] = []
+    stale_manual: list[str] = []
     valid = 0
+    hashes = _load_section_hashes(workdir)
     for unit in outline["sections"]:
         path = workdir / "sections" / f"{unit['id']}.json"
         if not path.is_file():
@@ -901,6 +993,13 @@ def check_sections(workdir: str | Path) -> dict[str, Any]:
                 unit, data, allowed_assets=allowed, content_width_cm=width
             )
             valid += 1
+            ctx_file = workdir / "contexts" / f"{unit['id']}.json"
+            ctx_hash = str(read_json(ctx_file).get("context_hash", "")) if ctx_file.is_file() else ""
+            staleness = _section_staleness(unit["id"], ctx_hash, path, hashes)
+            if staleness == "stale":
+                stale.append(unit["id"])
+            elif staleness == "manual":
+                stale_manual.append(unit["id"])
         except (ValueError, json.JSONDecodeError) as exc:
             errs = exc.errors[:5] if isinstance(exc, SpecValidationError) else [str(exc)[:500]]
             invalid.append({"section_id": unit["id"], "errors": errs})
@@ -911,6 +1010,8 @@ def check_sections(workdir: str | Path) -> dict[str, Any]:
         "missing": missing,
         "invalid": invalid,
         "source_issues": source_issues,
+        "stale": stale,
+        "stale_manual": stale_manual,
         "warnings": source_warnings(workdir),
         "complete": not missing and not invalid and not source_issues,
     }

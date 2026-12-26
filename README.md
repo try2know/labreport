@@ -25,11 +25,11 @@ LabReport 把「材料理解/正文创作」与「结构校验/文档排版」�
 - **中文排版规范**：默认一级标题黑体三号居中、二级标题黑体四号、正文宋体五号 1.5 倍行距、首行缩进 21pt、英文 Times New Roman；全部可在 `[style]` 中覆盖。
 - **内容即数据**：支持 h1/h2/h3、正文、无缩进段落、参考文献、项目符号、表格、插图、代码块、分页；支持 `**加粗**` 和 `` `行内代码` ``。
 - **自动排版细节**：表格自动加边框、表头底纹、表头跨页重复，行不允许跨页拆开；图片自动居中并校验宽度；图注 / 表注 9pt 居中；代码块带浅灰底纹。
-- **页码**：自带封面为 `titlePg` + `PAGE` 域，封面不显示页码，正文从第 1 页开始；自定义封面保留自己的页眉页脚设置。
+- **页码**：默认不生成封面、正文从第 1 页开始并显示页码；指定封面时，自带通用封面用 `titlePg` 隐藏封面页脚，自定义封面保留自己的页眉页脚设置。
 - **配套绘图工具**：`labreport.diagrams.Canvas` 用 Pillow 画方框、菱形、箭头和标签，适合批量生成架构图 / 流程图。
-- **材料入口与断点续跑**：本地抽取 PDF/DOCX/PPTX/文本/代码，扫描页默认使用本地 RapidOCR（`ocr` extra）并可回退 Tesseract；分节上下文缓存、坏节单独重试、已完成的节自动跳过，改排版不触发正文重生。
+- **材料入口与断点续跑**：本地抽取 PDF/DOCX/PPTX/文本/代码，扫描页默认使用本地 RapidOCR（`ocr` extra）并可回退 Tesseract；分节上下文缓存、坏节单独重试、上下文未变的已完成小节自动跳过，材料/大纲变化后未手动改过的小节自动重生成并保护手动修改，改排版不触发正文重生。
 - **双 AI 入口共用内核**：既可 `labreport draft` 直调 OpenAI 兼容 API / Ollama（内置 token 用量日志与响应缓存），也可用 `skills/labreport` 让宿主 Agent 逐节写 JSON。
-- **真实数据优先**：默认不生成暗中模拟的数据；缺失实测值保留可见待补占位并输出 provenance 文件。关键扫描任务页未识别时，写正文与合成报告默认双重拦截。
+- **真实数据优先**：默认不生成暗中模拟的数据；正文不写 `【待补充…】` 占位，缺实测值改用预期/规范/示例的描述性表述把报告写完整，并将缺失项写入 `unresolved_questions` 与 `*_provenance.json`（合成后在命令行列出，供用户自行决定是否补真实数据）。关键扫描任务页未识别时，写正文与合成报告默认双重拦截。
 - **Schema 约束与预检**：导出标准 JSON Schema（Draft 2020-12）供外部工具或模型结构化输出参考；本地纯 Python 校验给出精确到字段路径的错误；`validate` 可在内存中完整预检而不写报告文件，全程 0 LLM token。
 - **两种底层用法**：命令行 `labreport`（`draft`/`ingest`/`outline`/`plan`/`context`/`write`/`check-sections`/`compose`/`build`/`validate`/`schema`/`init`），或 Python API；报告规范支持 TOML、JSON（YAML 可选）。
 - **可选 PDF**：`--pdf` 调用本机 LibreOffice 导出；没有 LibreOffice 也可以用 Word 另存为 PDF。
@@ -346,7 +346,7 @@ Linux / macOS 上如果 PDF 中文字体不对，请先安装中文字体；Linu
 python -m unittest discover -s tests -v
 ```
 
-测试覆盖：生成报告、封面占位符填充、封面截断、TOML/JSON 规范、CLI `init` + `build`、`schema` 导出与 `validate` 预检、JSON Schema 一致性、Canvas 绘图、`smartcar` 脱敏示例；以及双入口上游管线的材料角色/目录剪枝/隐私屏蔽、扫描页门禁（含防 Skill 绕过）、本地大纲、上下文包、坏小节自动重生成、有界重试、磁盘缓存与零新 token 记账、本地回环 HTTP 的 OpenAI/Ollama 客户端、真实 PDF/DOCX/PPTX 解析，以及完整 `draft/plan/write → compose → validate → build` 生成并读回 DOCX。纯数据与回环测试在本机无 DOCX/PDF 依赖时也可运行；真实格式与 DOCX 集成测试在 CI 安装 `.[dev,pdf,pptx]` 后完整执行。
+测试覆盖：生成报告、封面占位符填充、封面截断、TOML/JSON 规范、CLI `init` + `build`、`schema` 导出与 `validate` 预检、JSON Schema 一致性、Canvas 绘图、`smartcar` 脱敏示例；以及双入口上游管线的材料角色/目录剪枝/隐私屏蔽、扫描页门禁（含防 Skill 绕过）、本地大纲、上下文包、坏小节自动重生成、有界重试、磁盘缓存与零新 token 记账、本地回环 HTTP 的 OpenAI/Ollama 客户端、真实 PDF/DOCX/PPTX 解析，以及完整 `draft/plan/write → compose → validate → build` 生成并读回 DOCX。纯数据与回环测试在本机无 DOCX/PDF 依赖时也可运行；真实格式、OCR 与 DOCX 集成测试在 CI 安装 `.[dev,pdf,pptx,ocr]` 后完整执行。另含表格/图注/最终消息脱敏、DOCX 元数据清理、上下文过期与手动修改保护、CLI 缺项清单等回归测试。
 
 ## 已知限制 / Roadmap
 

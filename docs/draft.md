@@ -59,13 +59,13 @@ sections/<id>.json（统一本地校验、宽度规范化、断点缓存）
 3. **文本模型**：直接把 `figures` 的图注与上下文放进提示词；提示词要求写步骤、拓扑、接线、配置命令时依据这些图片信息展开，而不是忽略图片只写空泛步骤。
 4. **多模态模型（入口 A）**：`write` / `draft` 加 `--vision` 时，把本节 `figures` 对应的本地图片以 base64 一并发送（OpenAI 兼容用 `image_url` data URL，Ollama 用原生 `images` 字段），`--vision-max-images` 控制每节最多张数（默认 4）。视觉输入会增加 token，默认关闭。
 5. **宿主 Agent（入口 B）**：Skill 要求先读 `figures`，本节涉及步骤/拓扑/配置/结果时用图像查看工具打开其中 1～4 张本地图片确认内容，再写小节。
-6. **隐私与真实性**：`personal` / `sample` 角色的图片不会进入 `figures`；图片里的示例命令、端口和示例输出可以作为材料引用，但图片中他人的运行结果不能写成用户自己的实测结果，缺实测仍写占位。
+6. **隐私与真实性**：`personal` / `sample` 角色的图片不会进入 `figures`；图片里的示例命令、端口和示例输出可以作为材料引用，但图片中他人的运行结果不能写成用户自己的实测结果，缺实测改用描述性表述并在对话中汇报。
 
 ### 旧版 Office 文件转换（`.doc` / `.ppt`）
 
 - 先按文件头嗅探：扩展名是 `.doc` 但实际为 ZIP/`.docx` 的文件会直接按 `.docx` 解析，不再误报转换失败；扩展名是 `.docx` 但实际为 OLE2 的文件会按旧格式转换。
 - 转换后端按本机可用性依次尝试：**Microsoft Word / PowerPoint COM**（Windows，保真度最高）→ **WPS 文字/演示 COM**（`KWPS.Application` / `KWPP.Application`，实验性，本机未验证兼容性，失败会自动继续）→ **LibreOffice `soffice`**。都没有或都失败时给出明确失败原因。
-- 转换时只读打开源文件、关闭宏、在临时目录生成并缓存到 `cache/converted/<sha>_<backend>_v1.<ext>`；转换后清理本次自动化新启动的 Word/PowerPoint 进程（不会关闭用户自己打开的 Office 窗口）。
+- 转换时只读打开源文件、关闭宏、在临时目录生成并缓存到 `cache/converted/<sha>_<backend>_v1.<ext>`；转换后只清理**由本次 COM 创建、命令行带 `/AUTOMATION` 标记**的 Office 进程，不会误关用户自行打开的 Office 窗口。
 - **转换失败是警告而不是硬拦截**：任务书/指导书等旧格式文件失败时，流程继续，`ingest`、`write`、`compose`、`draft` 会在 stderr 打印警告，`check-sections` 的 JSON 增加 `warnings` 字段，`brief.json` 增加 `source_warnings`；警告包含失败原因、手动另存为 `.docx/.pptx/.pdf/.txt` 或安装受支持 Office 的建议，以及“文档损坏/加密/扫描件时可能只能提取空内容，继续生成可能得到空白或缺少依据的报告”的提示。
 - 运行 `python -m labreport doctor` 可检查本机 Word/PowerPoint/WPS/LibreOffice 是否可用（`--no-probe` 只查注册/安装，不实际启动 Office；`--json` 输出机器可读结果）。
 
@@ -232,7 +232,7 @@ WORK_DIR/cache/llm/<sha256>.json
 
 因此：
 
-- 普通续跑 `write` 会跳过已通过本地校验的小节（0 调用）；
+- 普通续跑 `write` 会跳过已通过本地校验且上下文未变的小节（0 调用）；每个小节的上下文包带有 `context_hash`，`write` 同时把生成时的小节哈希记入 `section_hashes.json`。当原始材料、`facts.md` 或大纲变化导致上下文变化时：**未手动改过的小节自动重生成**；**你手动改过的小节会被保留并提示**，需要覆盖时显式加 `--force-sections`。
 - 坏的小节文件会被识别并重新生成，不会盲目信任磁盘上的坏 JSON；
 - 即使使用 `--force` 重写小节，只要提示词和参数**完全没变**，仍会命中磁盘缓存、不重复花 token；只有用户显式加 `--no-cache` 才强制绕过缓存重新请求；
 - 修改某个单元的 `outline.json` 或相关原文/上下文后，只有提示词发生变化的单元对应新缓存键，其它未变化单元的响应仍能复用。
@@ -252,6 +252,7 @@ WORK_DIR/
 ├── assets/                  # 本地规范化后的候选图片
 ├── contexts/<id>.json       # 双入口共享的单小节材料包
 ├── sections/<id>.json       # 已通过本地校验的单小节内容
+├── section_hashes.json      # 各小节的上下文哈希与生成时内容哈希（过期检测与手动修改保护）
 ├── errors/<id>.json         # 小节超过重试上限时的错误记录（不会覆盖上一份好的小节文件）
 ├── cache/                   # 按文件哈希的抽取缓存、按提示哈希的 LLM 响应缓存
 ├── usage.jsonl              # 直调 API 模式的新 token 用量记录
@@ -265,7 +266,7 @@ WORK_DIR/
 - **个人信息文件隔离**：文件名识别为 `personal` 的材料（如 `个人信息.md`）在本地建索引，但默认**不进入 `brief.json` 和 `contexts`**。
 - **封面学籍只在本地合并**：模型提示里只带 `public_meta`（题目、课程名等非个人学籍字段）；姓名、学号、班级、教师、学校等来自 `student.json` 的非空值在本地 `compose` 时合并进 `report.json`。
 - **原始图片文件名不进上下文**：`allowed_assets` 与 `figures` 只给规范化后的路径（如 `assets/asset_001.png`）、像素尺寸、图注与上下文，防止 `张三_实验报告.png` 之类的原文件名泄露姓名；`personal` / `sample` 角色的图片不会进入 `figures`。文档内嵌图的图注/上下文来自公开任务材料；独立图片没有上下文时由用户写在可选的 `asset_notes.md` 中。薄 Skill 的宿主只查看 `figures` 中列出的公开图片；直调 API 加 `--vision` 时这些公开图片会被发送给所选模型服务商。
-- **二次脱敏防御**：送入提示词的原文摘录会正则遮盖邮箱、手机号、12～18 位长编号以及 `姓名：`、`学号：` 等显式标签后的值。正则脱敏不是绝对保证；**如果材料含商业机密或未公开个人信息，建议直接用本地 Ollama，或先人工检查 `brief.json` 和一个 `contexts/*.json`**。直调云端 API 会把选中的摘录发送给对应服务商。
+- **二次脱敏防御**：送入提示词的原文摘录、表格单元格（含按列分隔的“姓名/学号/手机号”等标签值）、来源文件名前缀（`张三_任务书.pdf` 之类）、图片图注与前后文都会正则遮盖邮箱、手机号、12～18 位长编号以及 `姓名：`、`学号：` 等显式标签后的值；在调用模型前还会对最终消息做一次统一脱敏检查（base64 图片数据保持原样）。正则脱敏不是绝对保证；**如果材料含商业机密或未公开个人信息，建议直接用本地 Ollama，或先人工检查 `brief.json` 和一个 `contexts/*.json`**。直调云端 API 会把选中的摘录发送给对应服务商。
 
 ## 8. 数据真实性、provenance 与学术规范
 

@@ -29,6 +29,7 @@ r = Report(
 - `r.doc`：底层 `python-docx` 的 `Document`，可继续做高级编辑。
 - `r.profile`：当前的 `StyleProfile`。
 - `r.missing_placeholders`：封面上未找到对应 `meta` 值的占位符集合。
+- 保存前会清理 `python-docx` 模板自带的默认元数据（作者、备注、2013 年创建时间等），仅保留 `meta` 中指定的 `report_title` / `student_name` 并把创建/修改时间设为当前时间。
 
 ### 内容方法
 

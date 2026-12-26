@@ -23,3 +23,8 @@ examples/smartcar/report.pdf
 # Local draft workspaces, extracted source text and LLM caches (may contain private data)
 .labreport-work/
 *_labreport_work/
+work_cache/
+out/
+.env
+.env.*
+student.json

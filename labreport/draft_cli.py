@@ -18,6 +18,7 @@ from .draft import (
     write_workspace,
 )
 from .ingest import ingest_workspace, ocr_backend_status
+from .json_io import read_json
 from .llm import CachedLLMClient, LLMConfig, make_transport_client
 from .office_convert import doctor_report
 
@@ -25,6 +26,28 @@ from .office_convert import doctor_report
 def _print_workdir_warnings(workdir: str | Path, limit: int = 8) -> None:
     for warning in source_warnings(workdir)[:limit]:
         print(f"警告：{warning['message']}", file=sys.stderr)
+
+
+def _print_unresolved_from_provenance(output_json: str | Path) -> None:
+    """Surface missing real-data items prettily at the end of compose/draft."""
+    output = Path(output_json)
+    prov = output.with_name(output.stem + "_provenance.json")
+    if not prov.is_file():
+        return
+    try:
+        data = read_json(prov)
+    except Exception:
+        return
+    items = [
+        str(q)
+        for unit in data.get("units", [])
+        for q in (unit.get("unresolved_questions") or [])
+    ]
+    if not items:
+        return
+    print(f"\n待补充真实信息清单（正文未显示占位，共 {len(items)} 项；详见 {prov.name}）：", file=sys.stderr)
+    for idx, item in enumerate(items, 1):
+        print(f"  {idx}. {item}", file=sys.stderr)
 
 
 def _default_workdir(input_path: str) -> Path:
@@ -250,6 +273,11 @@ def handle_draft_command(args: Any) -> int | None:
                 print(f"- 来源未解析：{src}")
             for warning in summary.get("warnings", [])[:10]:
                 print(f"- 警告：{warning['message']}")
+            if summary.get("stale") or summary.get("stale_manual"):
+                print(
+                    f"- 上下文已变化：{len(summary['stale'])} 个未手动修改的小节可在下次 write 时自动重生成；"
+                    f"{len(summary['stale_manual'])} 个手动修改过的小节已保留（需重写请加 --force-sections）"
+                )
         return 0 if summary["complete"] else 1
 
     if cmd == "compose":
@@ -263,6 +291,7 @@ def handle_draft_command(args: Any) -> int | None:
         )
         print(f"已合成 report.json（0 LLM token）：{out}\n下一步：python -m labreport validate \"{out}\" 或 python -m labreport build \"{out}\"")
         _print_workdir_warnings(args.workdir)
+        _print_unresolved_from_provenance(out)
         return 0
 
     if cmd == "draft":
@@ -289,6 +318,8 @@ def handle_draft_command(args: Any) -> int | None:
         )
         print(json.dumps({"stage": "draft", **summary}, ensure_ascii=False, default=str, indent=2))
         _print_workdir_warnings(workdir)
+        if not args.plan_only and summary.get("report_json"):
+            _print_unresolved_from_provenance(summary["report_json"])
         return 0
 
     return None

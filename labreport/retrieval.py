@@ -60,8 +60,13 @@ class BM25Index:
         return scores
 
 
+_LABEL_CELLS = {"姓名", "学生姓名", "学号", "班级", "指导教师", "教师姓名", "身份证号", "联系电话", "手机号", "邮箱"}
+
+
 def block_label(block: dict[str, Any]) -> str:
-    src = block.get("source", "")
+    src = str(block.get("source", ""))
+    # Mask a plausible Chinese personal name used as a filename prefix (e.g. 张三_任务书.pdf).
+    src = re.sub(r"(^|/)[\u4e00-\u9fff]{2,4}(?=_)", r"\1[姓名已隐藏]", src)
     page = block.get("page")
     loc = f" 第{page}页" if page else ""
     return f"{block.get('id', '?')} | {src}{loc} | {block.get('kind', 'text')}"
@@ -73,7 +78,7 @@ def redact_private_text(text: str) -> str:
     text = re.sub(r"(?<!\d)1[3-9]\d{9}(?!\d)", "[手机号已隐藏]", text)
     text = re.sub(r"(?<!\d)\d{12,18}(?!\d)", "[长编号已隐藏]", text)
     text = re.sub(
-        r"(姓名|学生姓名|学号|班级|指导教师|教师姓名)(\s*[:：]\s*)([^|\s，。；;]{1,20})",
+        r"(姓名|学生姓名|学号|班级|指导教师|教师姓名|身份证号|联系电话|手机号|邮箱)(\s*[:：]\s*)([^|\s，。；;]{1,20})",
         r"\1\2[已隐藏]",
         text,
     )
@@ -86,9 +91,20 @@ def format_block(block: dict[str, Any], per_block_chars: int = 1800) -> str:
         text = text[:per_block_chars] + "\n…（单块截断，完整原文在本地 extracted 缓存）"
     if block.get("kind") == "table" and block.get("data"):
         rows = block["data"][:40]
-        rendered = "\n".join(" | ".join(str(c) for c in row) for row in rows)
+        # Redact every cell: raw table data must never bypass the text redaction.
+        rendered_lines = []
+        for row in rows:
+            cells = [
+                redact_private_text(str(cell).strip().replace("\n", " / "))
+                for cell in row
+            ]
+            for idx in range(len(cells) - 1):
+                if cells[idx].strip() in _LABEL_CELLS and cells[idx + 1].strip():
+                    cells[idx + 1] = "[已隐藏]"
+            rendered_lines.append(" | ".join(cells))
+        rendered = "\n".join(rendered_lines)
         text = rendered[:per_block_chars]
-    return f"〔来源 {block_label(block)}〕\n{text}"
+    return f"〔来源 {redact_private_text(block_label(block))}〕\n{text}"
 
 
 def retrieve_excerpts(
