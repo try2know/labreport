@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "labreport"
 version = "0.2.4"
-description = "Turn a DOCX cover template and a TOML/JSON content spec into a polished Chinese lab or course-design report."
+description = "Turn PDF/DOCX/PPTX/scanned materials or TOML/JSON specs into a validated Chinese lab report (DOCX/PDF), with local OCR, caching and dual AI entrypoints."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

@@ -40,7 +40,7 @@ LabReport 把「材料理解/正文创作」与「结构校验/文档排版」�
 要求 Python 3.11+（标准库自带 `tomllib`）。
 
 ```powershell
-git clone https://github.com/your-github-name/labreport.git
+git clone https://github.com/try2know/labreport.git
 cd labreport
 
 python -m venv .venv
@@ -53,7 +53,7 @@ python -m pip install -U pip
 pip install -e .
 ```
 
-> 把 `your-github-name` 替换成你的 GitHub 用户名；如果已经下载到本地，直接 `cd` 到仓库根目录执行安装即可。
+> 如果已经下载到本地，直接 `cd` 到仓库根目录执行安装即可；需要解析 PDF/PPTX/扫描页时，把安装命令换成 `pip install -e ".[pdf,pptx,ocr]"`。
 
 生成仓库自带的示例：
 
