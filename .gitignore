@@ -1,0 +1,25 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.labreport-test-*/
+.DS_Store
+Thumbs.db
+
+# Generated demo output (the source and figures are tracked)
+examples/demo/report.docx
+examples/demo/report.pdf
+examples/smartcar/report.docx
+examples/smartcar/report.pdf
+
+# User-exported JSON Schema via `labreport schema -o report.schema.json`
+/report.schema.json
+
+# Local draft workspaces, extracted source text and LLM caches (may contain private data)
+.labreport-work/
+*_labreport_work/

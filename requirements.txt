@@ -1,0 +1,8 @@
+python-docx>=1.1.0
+Pillow>=9.5
+
+# Optional extras:
+#   pip install -e ".[yaml]"        # YAML report specs
+#   pip install -e ".[pdf,pptx]"    # PDF (PyMuPDF) and PPTX (python-pptx) material ingestion
+#   pip install -e ".[ocr]"         # Local OCR for scanned PDF pages (RapidOCR + onnxruntime)
+# PyYAML>=6.0

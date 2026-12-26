@@ -1,0 +1,44 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "labreport"
+version = "0.2.4"
+description = "Turn a DOCX cover template and a TOML/JSON content spec into a polished Chinese lab or course-design report."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "LabReport contributors" }]
+keywords = ["docx", "report", "chinese", "python-docx", "course-design"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Education",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business :: Office Suites",
+    "Topic :: Text Processing :: Markup",
+]
+dependencies = [
+    "python-docx>=1.1.0",
+    "Pillow>=9.5",
+]
+
+[project.optional-dependencies]
+yaml = ["PyYAML>=6.0"]
+pdf = ["PyMuPDF>=1.24"]
+pptx = ["python-pptx>=1.0"]
+ocr = ["rapidocr>=3.8,<4", "onnxruntime>=1.17"]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+labreport = "labreport.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["labreport*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

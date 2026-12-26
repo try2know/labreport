@@ -1,0 +1,505 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LabReport 内容规范",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "cover": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "minLength": 1
+    },
+    "cover_paragraphs": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "output": {
+      "type": "string",
+      "minLength": 1
+    },
+    "meta": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "report_title": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "course_name": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "course_code": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "student_name": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "student_id": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "class_name": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "teacher_name": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "submit_date": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        },
+        "school_name": {
+          "type": [
+            "string",
+            "number",
+            "boolean"
+          ]
+        }
+      },
+      "additionalProperties": {
+        "type": [
+          "string",
+          "number",
+          "boolean"
+        ]
+      }
+    },
+    "style": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "body_font": {
+          "type": "string"
+        },
+        "latin_font": {
+          "type": "string"
+        },
+        "heading_font": {
+          "type": "string"
+        },
+        "code_font": {
+          "type": "string"
+        },
+        "body_size": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "body_line_spacing": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "body_first_line_indent": {
+          "type": "number"
+        },
+        "heading_line_spacing": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "h1_size": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "h2_size": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "h3_size": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "h1_space_before": {
+          "type": "number",
+          "minimum": 0
+        },
+        "h1_space_after": {
+          "type": "number",
+          "minimum": 0
+        },
+        "h2_space_before": {
+          "type": "number",
+          "minimum": 0
+        },
+        "h2_space_after": {
+          "type": "number",
+          "minimum": 0
+        },
+        "h3_space_before": {
+          "type": "number",
+          "minimum": 0
+        },
+        "h3_space_after": {
+          "type": "number",
+          "minimum": 0
+        },
+        "caption_size": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "caption_space_before": {
+          "type": "number",
+          "minimum": 0
+        },
+        "caption_space_after": {
+          "type": "number",
+          "minimum": 0
+        },
+        "table_size": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "code_size": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "inline_code_size": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "code_background": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]{6}$"
+        },
+        "table_header_fill": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]{6}$"
+        },
+        "table_border_color": {
+          "type": "string",
+          "pattern": "^[0-9A-Fa-f]{6}$"
+        },
+        "body_justify": {
+          "type": "boolean"
+        },
+        "left_align_long_code": {
+          "type": "boolean"
+        },
+        "long_code_threshold": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "$ref": "#/$defs/h1Block"
+          },
+          {
+            "$ref": "#/$defs/h2Block"
+          },
+          {
+            "$ref": "#/$defs/h3Block"
+          },
+          {
+            "$ref": "#/$defs/pBlock"
+          },
+          {
+            "$ref": "#/$defs/plainBlock"
+          },
+          {
+            "$ref": "#/$defs/refBlock"
+          },
+          {
+            "$ref": "#/$defs/bulletsBlock"
+          },
+          {
+            "$ref": "#/$defs/tableBlock"
+          },
+          {
+            "$ref": "#/$defs/figureBlock"
+          },
+          {
+            "$ref": "#/$defs/codeBlock"
+          },
+          {
+            "$ref": "#/$defs/pagebreakBlock"
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "sections"
+  ],
+  "$defs": {
+    "h1Block": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "h1"
+        },
+        "text": {
+          "type": "string"
+        },
+        "page_break": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "h2Block": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "h2"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "h3Block": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "h3"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "pBlock": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "p"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "plainBlock": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "plain"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "refBlock": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "ref"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "bulletsBlock": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "bullets"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "type",
+        "items"
+      ],
+      "additionalProperties": false
+    },
+    "tableBlock": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "table"
+        },
+        "caption": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "headers": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": [
+              "string",
+              "number"
+            ]
+          }
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          }
+        },
+        "widths": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "minItems": 1,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      },
+      "required": [
+        "type",
+        "headers",
+        "rows"
+      ],
+      "additionalProperties": false
+    },
+    "figureBlock": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "figure"
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1
+        },
+        "caption": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "type",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "codeBlock": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "code"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "pagebreakBlock": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "const": "pagebreak"
+        }
+      },
+      "required": [
+        "type"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

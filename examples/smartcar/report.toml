@@ -1,0 +1,1175 @@
+# 智能小车实验报告脱敏示例
+# 正文内容块由历史项目迁移并做隐私泛化；封面使用 LabReport 自动生成的通用封面。
+# 构建：python -m labreport build examples/smartcar/report.toml
+
+output = "report.docx"
+
+[meta]
+report_title = "智能小车嵌入式系统综合设计"
+course_name = "嵌入式系统设计"
+course_code = "DEMO-EMB"
+student_name = "示例学生"
+student_id = "2026000000"
+class_name = "示例班级"
+teacher_name = "示例教师"
+submit_date = "2026 年 12 月"
+school_name = "示例大学"
+
+[[sections]]
+type = "h1"
+text = "1  系统平台设计概述"
+
+[[sections]]
+type = "h2"
+text = "1.1  设计目的与意义"
+
+[[sections]]
+type = "p"
+text = "本课程设计以“智能环境感知小车”为对象，按照嵌入式系统的平台化设计思想，把微控制器、传感器、执行器、无线通信网络和上位机软件集成为一个完整的小型嵌入式系统。系统以 Hi3861V100 为主控，运行 OpenHarmony LiteOS-M；以 STM32G030 驱动板完成电机、编码器、电池电压和超声波等底层执行与采集；用 Qt 编写运行于 PC 的上位机，通过 WiFi/UDP 与小车交互，实现远程控制、状态监测和阈值报警。课程设计的目的在于把课程中分散学习的 GPIO、I2C、UART、PWM、中断、RTOS 多任务、网络编程和上位机设计等知识综合起来，完成一个“可感知、可控制、可通信、可显示”的嵌入式系统。"
+
+[[sections]]
+type = "p"
+text = "设计的意义主要体现在四个方面：第一，通过“主控 + 驱动 + 上位机”的三层结构，理解嵌入式系统软硬件分层与模块化设计方法；第二，掌握实际工程中从环境搭建、交叉编译、烧录下载到串口调试的完整流程；第三，学会根据数据手册、参考程序与实验现象验证引脚极性、时序和通信协议，培养定位与解决问题的能力；第四，通过 LED、风扇、OLED、温湿度等基础模块的逐一验证，再逐步集成到整车系统，体会“由点到面、逐步集成”的工程方法。这些实践对后续从事嵌入式产品开发具有直接意义。"
+
+[[sections]]
+type = "p"
+text = "本报告第 1 章介绍系统平台设计，包括设计目的与意义、开发平台、总体架构、硬件原理、软件流程和核心代码；第 2 章给出各功能模块的运行结果；第 3 章总结实验过程中遇到的困难与解决方法；第 4 章进行课程设计总结。"
+
+[[sections]]
+type = "h2"
+text = "1.2  开发平台与工具"
+
+[[sections]]
+type = "p"
+text = "系统开发涉及鸿蒙端、驱动端和上位机三个部分，所用软硬件平台如表 1-1 所示。"
+
+[[sections]]
+type = "table"
+caption = "表 1-1  开发平台与工具"
+headers = ["类别", "名称 / 版本", "用途"]
+widths = [3.2, 6.0, 5.3]
+rows = [
+  ["主控开发板", "Hi3861V100 / FS-Hi3861 V4.2", "运行 OpenHarmony LiteOS-M，负责 WiFi/UDP、传感器采集、OLED 显示和 IO 扩展"],
+  ["驱动控制板", "STM32G030F6Px（智能小车驱动板）", "电机 PWM 与编码器测速、INA219 电池电压、超声波测距，并通过串口与 Hi3861 通信"],
+  ["鸿蒙 SDK", "hi3861_hdu_iot_application（OpenHarmony 1.0 / LiteOS-M）", "应用例程、BSP 驱动和 hb 构建脚本"],
+  ["编译器 / 工具链", "DevTools_Hi3861V100（hcc_riscv32、Python 3.8.10）", "交叉编译与构建"],
+  ["开发环境", "DevEco Device Tool 3.1.400（VS Code 插件）", "打开工程、构建、烧录（hiburn-serial）、串口监视"],
+  ["下载工具", "HiBurn 5.5.2、CH340 USB 转串口", "固件下载与串口调试"],
+  ["驱动端开发", "Keil MDK 5.29、STM32G0xx DFP 1.4.0、HAL 库", "STM32 工程编辑与编译（工程提供 hex 固件）"],
+  ["上位机", "Qt 5.4.0（Qt Creator、cJSON）", "UDP 通信、界面显示、阈值报警与声音提示"],
+  ["网络", "2.4 GHz WiFi 热点", "Hi3861 接入局域网，与 PC 组成 UDP 通信"],
+]
+
+[[sections]]
+type = "p"
+text = "环境搭建的主要步骤为：（1）安装 DevEco Device Tool 3.1.400，使插件版本与工程 `.deveco` 配置中的 Core Version 3.1.400 保持一致；（2）将工具链压缩包解压到 `D:\\DevTools_Hi3861V100_v1.0`，将 SDK 解压到 `D:\\hi3861_hdu_iot_application`，路径尽量短且不含中文，以避免构建脚本处理长路径时出错；（3）用 DevEco/VS Code 打开工程根目录（含 `.deveco` 与 `src`），确认产品为 `wifiiot_hispark_pegasus`，编译器路径指向工具链目录，烧录协议选 `hiburn-serial`、端口选 CH340 对应的 COM 口（示例环境为 COMx）、波特率 921600；（4）在 `demo_sy/BUILD.gn` 中启用待编译例程，执行 `deveco: build - hi3861`（等价于在 `src` 目录运行 `hb build`），在 `src\\out\\hispark_pegasus\\wifiiot_hispark_pegasus\\` 下生成 `Hi3861_wifiiot_app_allinone.bin` 等固件；（5）执行 `deveco: upload - hi3861`，按提示复位开发板完成烧录，随后可用 115200 波特率打开监视器查看打印信息。"
+
+[[sections]]
+type = "p"
+text = "需要特别说明：工具链自带的 Python 3.8.10 用于运行 hb 构建脚本（ohos-build 0.4.2），本机系统 Python 为 3.13，不能直接替换，否则会因脚本兼容性导致构建失败。此外，烧录过程中要关闭占用同一串口的监视器，并在工具出现“Connecting, please reset device...”提示后及时按下开发板复位键。"
+
+[[sections]]
+type = "h2"
+text = "1.3  系统总体架构"
+
+[[sections]]
+type = "p"
+text = "按照平台设计思想，系统划分为上位机交互层、网络通信层、主控层和执行驱动层，总体架构如图 1-1 所示。"
+
+[[sections]]
+type = "figure"
+path = "figures/fig_architecture.png"
+caption = "图 1-1  系统总体架构图"
+width = 14.0
+
+[[sections]]
+type = "p"
+text = "上位机运行 Qt 程序，通过 UDP 向 Hi3861 发送控制指令并接收状态报文；Hi3861 负责 WiFi 连接、UDP 服务器、JSON 解析、传感器采集、OLED 显示以及 PCF8574/AW2013 等板载外设控制；STM32 驱动板负责电机 PWM、编码器测速、电池电压和超声波测距，将结果通过串口回传。各层之间通过明确的接口（UDP 报文、UART 帧、I2C 设备）通信，层与层之间相对独立，便于分别调试。"
+
+[[sections]]
+type = "table"
+caption = "表 1-2  系统分层与职责"
+headers = ["层次", "组成", "主要职责"]
+widths = [3.0, 4.3, 7.2]
+rows = [
+  ["上位机交互层", "Qt 5 程序", "指令下发、环境数据与状态显示、阈值设置、声音报警"],
+  ["网络通信层", "WiFi + lwIP + UDP", "指令接收与状态回传（Hi3861 监听 7788，上位机监听 6666）"],
+  ["主控层", "Hi3861（LiteOS-M）", "任务调度、JSON 解析与封装、传感器采集、OLED 显示、IO 扩展控制"],
+  ["执行驱动层", "STM32G030 驱动板", "电机 PWM 与编码器测速、电池电压采集、超声波测距"],
+]
+
+[[sections]]
+type = "p"
+text = "通信设计方面：上位机通过 `QUdpSocket` 绑定 6666 端口接收数据，向小车 IP 的 7788 端口发送 JSON 指令；Hi3861 创建 UDP socket 并绑定“本机 IP:7788”，收到指令后转换为控制帧经 UART2（115200，8N1）发给 STM32；STM32 通过 USART1 的 DMA + IDLE 方式接收不定长帧，解析后控制电机，并每 100 ms 采集电池电压与距离，打包状态帧回传；Hi3861 将 STM32 的状态与 SHT20、AP3216C 的环境数据整合后，每 500 ms 以 UDP 报文发回上位机。这种“上行状态、下行控制”的通信方式结构清晰，便于扩展。"
+
+[[sections]]
+type = "h2"
+text = "1.4  硬件设计与原理"
+
+[[sections]]
+type = "p"
+text = "系统硬件由主控板、驱动板和上位机（PC）组成，其中主控板与驱动板之间通过串口相连，主控板通过 I2C 总线连接多个传感器与显示模块。"
+
+[[sections]]
+type = "h3"
+text = "1.4.1  主控板与板载外设"
+
+[[sections]]
+type = "p"
+text = "主控板采用 FS-Hi3861 V4.2 开发板，核心为 Hi3861V100。该芯片是面向物联网的 32 位 RISC-V 处理器，集成 2.4 GHz WiFi（802.11 b/g/n）、SRAM/ROM、Flash 以及 GPIO、UART、I2C、SPI、PWM 等外设，适合运行 OpenHarmony LiteOS-M 并承担联网与多任务处理。板上还集成 CH340 USB 转串口芯片，用于供电、固件下载和串口调试；并提供 OLED、温湿度、光照/接近/红外、RGB、IO 扩展、NFC 等外设。"
+
+[[sections]]
+type = "p"
+text = "主控板上的 I2C0 总线（SCL=GPIO9，SDA=GPIO10，100 kHz）挂接了多个器件，其地址与功能如表 1-3 所示。各器件通过不同的从机地址区分，可挂接在同一总线上，简化了布线；各驱动在编译时通过 `hal_bsp_*.c` 加入工程。"
+
+[[sections]]
+type = "table"
+caption = "表 1-3  板载外设与接口"
+headers = ["外设", "总线 / 接口", "地址或引脚", "功能"]
+widths = [4.4, 2.6, 4.0, 3.5]
+rows = [
+  ["SSD1306 OLED（0.96 英寸，128×64）", "I2C0", "0x78", "显示 IP、状态、环境数据"],
+  ["PCF8574 8 位 IO 扩展", "I2C0", "0x42", "P0 风扇、P1 蜂鸣器、P2 LED"],
+  ["SHT20 温湿度传感器", "I2C0", "0x80", "温度、湿度采集"],
+  ["AW2013 RGB 驱动", "I2C0", "0x8A", "RGB 三色灯 PWM 调光"],
+  ["AP3216C", "I2C0", "0x3C", "光照、接近、人体红外"],
+  ["NT3H1201 NFC", "NFC / I2C", "—", "NDEF 数据读取（碰一碰配网/信息）"],
+  ["CH340", "USB-UART", "—", "供电、固件下载、调试串口"],
+  ["STM32 接口", "UART2", "GPIO11 TX / GPIO12 RX", "115200 波特率 JSON 通信"],
+]
+
+[[sections]]
+type = "p"
+text = "PCF8574 引脚的有效电平需要特别注意：P0 接风扇（1 转、0 停），P1 接蜂鸣器（0 响、1 停），P2 接 LED（0 亮、1 灭）。这类“低电平有效”与电路驱动方式有关，项目中曾因资料表述不一致产生混淆，最终以厂商指令文档（`carBuzzer:0` 为开、`carFan:1` 为开）和实际测试为准。PCF8574 为准双向 IO，写操作后需要调用 `PCF8574_Write()` 才会更新输出寄存器。"
+
+[[sections]]
+type = "p"
+text = "OLED 屏采用 SSD1306 控制器，分辨率为 128×64，使用 I2C 接口。驱动程序提供 6×8（8 号字）与 8×16（16 号字）两套 ASCII 字库，`SSD1306_ShowStr(x, y, str, size)` 中 x 为列坐标、y 为页坐标（8 像素为一页）。本设计使用的 0.96 英寸模块为“黄+蓝”双色屏：顶部 16 行（第 0、1 页）发黄光，其余 48 行发蓝光；这是面板物理特性，软件无法改变。字库只覆盖 ASCII 字符（32～126），因此 OLED 上的提示信息均采用英文。"
+
+[[sections]]
+type = "p"
+text = "温湿度传感器 SHT20 通过 I2C 读取，可给出温度与湿度；AP3216C 提供环境光照、接近和红外三项数据；AW2013 为三路 LED 驱动，可分别设置红、绿、蓝的 PWM 值（0～255）。这些传感器的数据最终由 Hi3861 采集，并在小车程序中打包上传给上位机。"
+
+[[sections]]
+type = "h3"
+text = "1.4.2  STM32 驱动板"
+
+[[sections]]
+type = "p"
+text = "驱动板以 STM32G030F6Px 为核心（Cortex-M0+，最高 64 MHz，32 KB Flash，8 KB SRAM），主要资源与作用见表 1-4。驱动板负责小车的运动执行与底层数据采集，并通过串口与 Hi3861 交互。"
+
+[[sections]]
+type = "table"
+caption = "表 1-4  STM32 驱动板主要资源"
+headers = ["资源", "用途"]
+widths = [7.0, 7.5]
+rows = [
+  ["TIM16 / TIM17", "左、右电机 PWM 输出（CCR1）"],
+  ["电机方向 GPIO（M1_IN0/M1_IN1、M2_IN0/M2_IN1）", "控制电机正反转"],
+  ["定时器编码器接口（TIM3 等）", "读取左右编码器，计算速度"],
+  ["I2C + INA219", "采集电池总线电压（mV）"],
+  ["USART2", "超声波模块：发送 0xFF 触发，4 字节回传并校验"],
+  ["USART1（DMA + IDLE）", "与 Hi3861 通信，接收控制帧、发送状态帧"],
+  ["PA0 LED", "系统运行指示（200 ms 翻转）"],
+]
+
+[[sections]]
+type = "p"
+text = "软件上，驱动板在 `main()` 中完成时钟、串口、I2C、定时器等初始化，开启 USART2 接收中断和 USART1 空闲中断；主循环中检测串口接收标志，调用 `parse_json_data()` 解析控制帧，取出 `turn`、`power`、`pwm` 等字段更新电机状态与 PWM；每 100 ms 采集一次电池电压并触发超声波测距，然后调用 `pack_json_data()` 将 `distance`、`carPower`、`L_speed`、`R_speed` 打包为状态帧发送到 USART1。超声波的 4 字节数据在 USART2 中断中按“高 8 位 + 低 8 位 + 校验和”解析，得到距离值。"
+
+[[sections]]
+type = "p"
+text = "控制协议方面，Hi3861 向 STM32 发送的帧形如 `{\"control\":{\"turn\":\"run\",\"pwm\":{\"L_Motor\":370,\"R_Motor\":370}}}`，STM32 解析后驱动电机；电源和停止指令分别为 `{\"control\":{\"power\":\"on|off\"}}` 与 `{\"control\":{\"turn\":\"stop\"}}`。STM32 回传的状态帧为 `{\"status\":{\"distance\":..,\"carPower\":..,\"L_speed\":..,\"R_speed\":..}}`，字段含义见 1.5 节的协议表。"
+
+[[sections]]
+type = "h3"
+text = "1.4.3  上位机"
+
+[[sections]]
+type = "p"
+text = "上位机为 Qt 5 桌面程序，使用 Qt Creator 开发，工程依赖 `core`、`gui`、`widgets`、`network`、`multimedia` 模块。程序主窗口包含 IP 输入、电源/自动开关、方向按钮、速度档位、RGB 调节、风扇/蜂鸣器按钮以及温湿度、光照、接近、红外五个进度条和阈值输入框；通过网络模块的 `QUdpSocket` 与小车通信，通过 `QSound` 播放温度/接近报警音。上位机与主控板分处 PC 与小车两端，通过 WiFi 组成局域网，无需云平台即可完成控制与监测。"
+
+[[sections]]
+type = "h2"
+text = "1.5  软件设计与实现"
+
+[[sections]]
+type = "h3"
+text = "1.5.1  工程结构与构建流程"
+
+[[sections]]
+type = "p"
+text = "鸿蒙端工程的核心源码位于 `src/demo_sy/`，每个实验例程或综合例程单独成目录，包含源文件与 `BUILD.gn`；`src/base/iot_hardware/bsp/` 提供 OLED、PCF8574、SHT20、AP3216C、AW2013、WiFi、NFC 等通用驱动。`src/demo_sy/BUILD.gn` 通过 `features` 列表决定编译哪一个例程，同一时间只能启用一个，否则会出现同名目标或驱动重复编译导致的链接错误。例程与功能的对应关系如表 1-5 所示。"
+
+[[sections]]
+type = "table"
+caption = "表 1-5  实验例程与功能对应"
+headers = ["目录", "元件 / 接口", "功能"]
+widths = [5.0, 4.3, 5.2]
+rows = [
+  ["base_01_i2c_pcf8574_led", "PCF8574（P2 LED）", "LED 亮灭控制"],
+  ["base_02_key", "按键", "GPIO 输入检测"],
+  ["base_03_i2c_aw2013", "AW2013", "RGB 三色灯控制"],
+  ["base_04_i2c_ssd1306", "SSD1306 OLED", "字符显示、下落动画"],
+  ["base_05_i2c_sht20", "SHT20", "温湿度采集、阈值控制"],
+  ["base_06_i2c_ap3216c", "AP3216C", "光照/接近/红外采集"],
+  ["kernel_07_task", "RTOS", "多任务创建与调度"],
+  ["network_08_wifi_udp", "WiFi / UDP", "网络通信"],
+  ["smartCar_uart_udp", "全部", "小车综合程序（WiFi/UDP、传感器、OLED、串口）"],
+]
+
+[[sections]]
+type = "p"
+text = "构建时先编辑 `src/demo_sy/BUILD.gn` 启用目标例程，然后在 DevEco 中运行构建任务（或执行 `hb build`）；构建系统按依赖关系编译 BSP 驱动与例程库，链接生成 `Hi3861_wifiiot_app_allinone.bin` 等固件。切换例程后必须先执行 `clean`（或在 DevEco 中运行 `deveco: clean - hi3861`）再构建，以清除上一次的库文件；这一点在实验过程中曾引发过重复定义错误，详见第 3 章。"
+
+[[sections]]
+type = "h3"
+text = "1.5.2  软件总体流程与任务划分"
+
+[[sections]]
+type = "p"
+text = "小车综合程序的入口为 `smartCar_example()`，通过 `SYS_RUN()` 注册为系统启动任务。程序主流程如图 1-2 所示：上电后初始化 OLED、PCF8574、AW2013、UART2、SHT20、AP3216C 和 NFC 等外设；读取 NFC 的 NDEF 数据（本设计中 WiFi 采用直接连接热点的方式，NFC 联网代码保留但未启用）；循环连接 2.4 GHz WiFi 热点并在 OLED 上显示连接结果，直到连接成功；获取本机 IP，创建 UDP socket 并绑定本机 IP 的 7788 端口；随后创建四个任务，主线程返回，由四个任务持续运行。"
+
+[[sections]]
+type = "figure"
+path = "figures/fig_main_flow.png"
+caption = "图 1-2  小车主程序流程图"
+width = 12.5
+
+[[sections]]
+type = "p"
+text = "四个任务的划分如表 1-6 所示，任务之间的数据流如图 1-3 所示。系统使用全局结构体 `systemValue` 保存小车状态、电机速度、电池电压、距离和避障标志，使用全局 `pcf8574_io` 保存 IO 扩展状态；各任务通过这些共享变量和 UDP/UART 接口协作。"
+
+[[sections]]
+type = "table"
+caption = "表 1-6  任务划分"
+headers = ["任务", "优先级", "栈大小", "职责"]
+widths = [3.6, 3.4, 2.5, 5.0]
+rows = [
+  ["udp_recv_task", "osPriorityNormal1", "5 KB", "接收上位机 UDP 指令，解析并转换为 UART 控制帧"],
+  ["uart_recv_task", "osPriorityNormal1", "5 KB", "接收 STM32 串口状态帧，更新 systemValue"],
+  ["udp_send_task", "osPriorityNormal", "5 KB", "采集环境数据，封装状态帧并回传上位机（500 ms 周期）"],
+  ["oled_show_task", "osPriorityNormal", "5 KB", "刷新 OLED、控制 LED 闪烁、实现自动避障与蜂鸣器逻辑"],
+]
+
+[[sections]]
+type = "figure"
+path = "figures/fig_tasks.png"
+caption = "图 1-3  任务划分与数据流图"
+width = 14.0
+
+[[sections]]
+type = "p"
+text = "`udp_recv_task` 使用 `recvfrom()` 阻塞接收 UDP 报文，调用 cJSON 解析 `carSpeed`、`autoMode`、`carStatus`、`carRGB`、`carFan/carFAN`、`carBuzzer` 等字段：速度档位更新 `base_pwm_speed_value`（低/中/高分别为 20/70/190）；`carStatus` 的 `on/off` 转换为电源控制帧，`run/back/left/right/stop` 转换为转向与 PWM 控制帧（前进/后退使用基础 PWM 350 叠加速度档位，左右转固定 350）；`carRGB` 设置三色灯；风扇与蜂鸣器直接修改 PCF8574 的 P0/P1 并写回。`uart_recv_task` 采用阻塞读 UART2 的方式，将每次读到的数据追加到接收缓冲区，并通过“本次长度小于上次长度”判断一帧结束，随后解析 `status` 对象中的 `distance`、`carPower`、`L_speed`、`R_speed` 并更新全局数据。"
+
+[[sections]]
+type = "p"
+text = "`udp_send_task` 每 500 ms 调用 `SHT20_ReadData()` 和 `AP3216C_ReadData()` 获取温度、湿度、红外、光照、接近数据，与 `systemValue` 中的底盘状态一起用 cJSON 组装为如下报文，然后通过 `sendto()` 发往最近一次通信的客户端地址："
+
+[[sections]]
+type = "code"
+text = '''
+{"carStatus":{"carLeftSpeed":0,"carRightSpeed":0,"carBattery":12000,"carDistance":0},
+ "carEnvironment":{"temperature":23.340000,"humidity":56.230000,"ir":0,"als":100,"ps":0}}'''
+
+[[sections]]
+type = "p"
+text = "`oled_show_task` 每 50 ms 刷新状态：第一行显示 IP 地址，第二行显示电池电压（`power: xx.xxV`），第三行显示小车状态（`car: run/stop/...`），第四行显示左右编码器值；同时每若干周期翻转 LED 指示灯。当 `auto_abstacle_flag` 置位时，任务根据距离执行自动避障：距离不大于阈值且不为 0 时右转并延时 0.5 s 后停车、蜂鸣器翻转；距离为 0（可视为无回波）或大于阈值时前进，并关闭蜂鸣器。"
+
+[[sections]]
+type = "h3"
+text = "1.5.3  基础功能模块设计"
+
+[[sections]]
+type = "p"
+text = "在完成整车程序之前，先通过四个基础实验验证板载外设与驱动，逐步掌握 PCF8574、SSD1306、SHT20 的接口和 RTOS 任务的基本结构。"
+
+[[sections]]
+type = "p"
+text = "**（1）LED 闪烁。**LED 接在 PCF8574 的 P2 引脚，低电平点亮。程序初始化时令 p2=1（熄灭），然后在循环中拉低 p2 并写入 PCF8574，延时 1 s，再拉高、延时 1 s；用计数器控制亮灭三次，之后可选择停止或继续循环。LED 闪烁实验的源代码见附录 A.1。"
+
+[[sections]]
+type = "p"
+text = "**（2）风扇控制。**风扇接在 PCF8574 的 P0 引脚，高电平转动、低电平停止。程序每次将 p0 置 1 并调用 `PCF8574_Write()`，延时 2 s 后置 0 并写入，再延时 3 s，如此循环，实现“转 2 秒、停 3 秒”。源代码见附录 A.2。"
+
+[[sections]]
+type = "p"
+text = "**（3）OLED 显示与下落动画。**OLED 使用 SSD1306 驱动，初始化后需要清屏。若在每一帧都调用 `SSD1306_CLS()` 清整屏，会出现整屏瞬间黑屏的闪烁现象；因此本设计改为用 `SSD1306_ShowStr()` 在需要擦除的行写入等宽空格，只覆盖局部区域。8 号字的字符尺寸为 6×8 像素，一行占 8 像素（一个 page），屏幕纵向共 8 个 page，因此 `row` 取 0～7。程序先在 (0,row) 显示“hello world”，延时 200 ms，再用 11 个空格覆盖同一位置，`row` 加一并在到达 8 后回到 0，流程如图 1-4 所示。开机清屏同样不使用 `SSD1306_CLS()`，而是用 22 个空格逐行覆盖 8 行（22×6=132 像素，可覆盖 128 列）。需要注意的是，16 号字（8×16）在驱动内部会把 y 坐标乘以 2，因此显示“下一行”时传入 y=1 而非 y=2。核心代码见附录 A.3。"
+
+[[sections]]
+type = "figure"
+path = "figures/fig_oled_flow.png"
+caption = "图 1-4  OLED 字符下落控制流程图"
+width = 10.5
+
+[[sections]]
+type = "p"
+text = "**（4）温湿度采集与阈值控制。**SHT20 接在 I2C0 上，调用 `SHT20_ReadData(&temperature, &humidity)` 读取温度和湿度。实验要求 OLED 第一行显示温度、下一行显示湿度，并根据阈值控制蜂鸣器和风扇：温度不低于 25 ℃ 时蜂鸣器报警（P1=0，低电平响），低于 25 ℃ 时关闭（P1=1）；湿度不低于 55%RH 时风扇转动（P0=1）并显示“FAN ON”，低于阈值时风扇停止（P0=0）并显示“FAN OFF”。程序每 300 ms 读取一次传感器并刷新 OLED，流程如图 1-5 所示，核心代码见附录 A.4。实验还验证了“0 响 1 停”的蜂鸣器极性和“1 转 0 停”的风扇极性。"
+
+[[sections]]
+type = "figure"
+path = "figures/fig_threshold_flow.png"
+caption = "图 1-5  温湿度阈值控制流程图"
+width = 11.0
+
+[[sections]]
+type = "h3"
+text = "1.5.4  小车综合程序"
+
+[[sections]]
+type = "p"
+text = "在基础模块验证之后，将各外设整合到 `smartCar_uart_udp` 例程中。程序初始化时除 OLED、PCF8574、SHT20、AP3216C、AW2013、UART2 外，还初始化 NFC 并尝试读取 NDEF 数据；由于当前使用直接连接 WiFi 热点的方式（`#if 1` 分支），NFC 联网部分以 `#if 0` 保留。WiFi 连接成功后，OLED 显示“wifi yes.”，并打印/显示本机 IP；若连接失败则显示“wifi no.”，延时 1 s 后重试。"
+
+[[sections]]
+type = "p"
+text = "小车与上位机之间的 UDP 指令协议如表 1-7 所示，上位机程序按按钮或输入框的状态发送对应的 JSON 报文。Hi3861 解析后转换为发往 STM32 的控制帧（表 1-8），并在 `udp_send_task` 中以 500 ms 周期回传状态与环境数据（表 1-9、表 1-10）。"
+
+[[sections]]
+type = "table"
+caption = "表 1-7  上位机→Hi3861 主要指令"
+headers = ["键", "取值", "含义"]
+widths = [2.6, 6.2, 5.7]
+rows = [
+  ["carStatus", "on/off/run/back/left/right/stop", "电源开关、运动与停止"],
+  ["autoMode", "0/1", "关闭/开启自动避障"],
+  ["carSpeed", "low/middle/high", "速度档位（基础 PWM 20/70/190）"],
+  ["carRGB", "{\"R\":0~255,\"G\":0~255,\"B\":0~255}", "RGB 三色灯"],
+  ["carFan", "0/1", "风扇关/开（下位机代码字段为 carFAN，见第 3 章）"],
+  ["carBuzzer", "0/1", "蜂鸣器开/关（0 响 1 停）"],
+]
+
+[[sections]]
+type = "table"
+caption = "表 1-8  Hi3861→STM32 控制帧"
+headers = ["帧", "说明"]
+widths = [8.6, 5.9]
+rows = [
+  ["{\"control\":{\"turn\":\"run\"}}", "前进（带 pwm 时同时设定左右电机）"],
+  ["{\"control\":{\"turn\":\"back\"}}", "后退"],
+  ["{\"control\":{\"turn\":\"left\"}} / {\"control\":{\"turn\":\"right\"}}", "左转 / 右转"],
+  ["{\"control\":{\"turn\":\"stop\"}}", "停止"],
+  ["{\"control\":{\"power\":\"on\"}} / {\"control\":{\"power\":\"off\"}}", "电机电源开 / 关"],
+  ["{\"control\":{\"turn\":\"run\",\"pwm\":{\"L_Motor\":370,\"R_Motor\":370}}}", "带速度的前进/后退控制"],
+]
+
+[[sections]]
+type = "table"
+caption = "表 1-9  STM32→Hi3861 状态帧"
+headers = ["字段", "含义"]
+widths = [5.0, 9.5]
+rows = [
+  ["distance", "超声波测距值（0 表示未收到回波）"],
+  ["carPower", "电池总线电压（mV，INA219 采集）"],
+  ["L_speed / R_speed", "左/右编码器计数值（速度反馈）"],
+]
+
+[[sections]]
+type = "table"
+caption = "表 1-10  Hi3861→上位机回传帧"
+headers = ["字段", "含义"]
+widths = [8.6, 5.9]
+rows = [
+  ["carStatus.carLeftSpeed / carRightSpeed", "左/右电机速度（编码器计数值）"],
+  ["carStatus.carBattery", "电池电压（mV）"],
+  ["carStatus.carDistance", "距离"],
+  ["carEnvironment.temperature / humidity", "温度、湿度（SHT20）"],
+  ["carEnvironment.ir / als / ps", "人体红外、光照强度、接近传感器（AP3216C）"],
+]
+
+[[sections]]
+type = "p"
+text = "速度与 PWM 的关系为：速度档位 low/middle/high 分别取 20/70/190，作为基础 PWM 值；前进和后退时左右电机 PWM 取 `base_pwm_speed_value + L_PWM_Value`（L_PWM_Value、R_PWM_Value 默认 350）；左右转时固定使用 350。自动避障逻辑在 `oled_show_task` 中实现：当 `auto_abstacle_flag` 为 1 时，如果距离非 0 且不大于 100（源码注释按约 10 cm 理解），则右转并延时 0.5 s、停车并翻转蜂鸣器；若距离为 0（无回波）或大于 100，则持续前进。注意自动避障开启后会周期性地发送运动控制帧，会覆盖手动方向按钮的指令，因此调试时应先关闭自动模式。"
+
+[[sections]]
+type = "p"
+text = "程序中还存在一些实现细节：`udp_send_task` 的 `client` 地址来自 `udp_recv_task` 最近一次 `recvfrom` 的发送方，因此上位机需要先发送至少一帧数据，下位机才能知道回传目标；OLED 只支持 ASCII，因此状态提示均使用英文；串口接收采用“len < last_len”判断帧尾，实现简单但在数据分片长度相等时不够稳健，实际工程中可改用帧头帧尾或超时判断。"
+
+[[sections]]
+type = "h3"
+text = "1.5.5  上位机程序"
+
+[[sections]]
+type = "p"
+text = "Qt 上位机工程包含 `mainwindow.cpp/.h`、`mainwindow.ui`、`systemvalue.h`、`switchbutton.*`、`imageswitch.*`、`cJSON.c/h` 及图片、声音资源。主窗口通过 `QUdpSocket` 绑定 6666 端口，收到数据后触发 `slotRecvCarData()`，用 cJSON 解析 `carStatus` 与 `carEnvironment`，更新温度、湿度、光照、接近、红外五个进度条和标签，同时解析电机速度、电压、距离等状态。"
+
+[[sections]]
+type = "p"
+text = "控制部分将各按钮与槽函数绑定，在 `pressed/released` 事件中去抖与延时，以减少误触；例如方向键按下时发送 run/back/left/right，松开发送 stop 前延时 200 ms。界面主要控件及功能如表 1-11 所示。"
+
+[[sections]]
+type = "table"
+caption = "表 1-11  上位机界面主要控件与功能"
+headers = ["控件", "功能"]
+widths = [5.0, 9.5]
+rows = [
+  ["IP 输入框", "输入小车 IP（示例 192.168.1.100，应由 OLED 显示的 IP 替换）"],
+  ["电源 / 自动开关", "发送 carStatus on/off、autoMode 1/0"],
+  ["方向按钮（上/下/左/右）", "对应 run/back/left/right，松开后停止"],
+  ["速度单选框", "发送 carSpeed low/middle/high"],
+  ["RGB 区域", "QColorDialog 取色、R/G/B SpinBox、发送 carRGB"],
+  ["风扇 / 蜂鸣器按钮", "发送 carFan 1/0、carBuzzer 0/1"],
+  ["五个进度条与标签", "显示温度、湿度、光照、接近、红外"],
+  ["五个阈值 SpinBox", "设置各环境量阈值（当前程序用于温度和接近报警）"],
+  ["报警逻辑", "温度/接近超过阈值时循环播放声音并把进度条变红"],
+]
+
+[[sections]]
+type = "p"
+text = "上位机还使用 `QSound` 实现了温度与接近的超限报警：当 `sv.temperature > spinBoxTemp` 时播放 `tempwarn.wav` 并把温度进度条改为红色，否则停止；接近值 `sv.ps > spinBoxPs` 时播放 `pswarn.wav` 并变红；其他阈值输入框在界面中保留，但当前代码未接入报警逻辑。此外，因 `carFan`/`carFAN` 字段大小写不一致、RGB 按钮的关闭逻辑未真正发送 0 值等，尚需在后续版本中完善。"
+
+[[sections]]
+type = "h2"
+text = "1.6  通信时序与数据字典"
+
+[[sections]]
+type = "p"
+text = "系统的数据交互可以按“一次控制下发、一次状态回传”的时序来理解。上位机通过 UDP 7788 发送控制报文；Hi3861 的 `udp_recv_task` 用 cJSON 解析 `carStatus`、`carSpeed`、`autoMode`、`carRGB` 等字段，更新 `systemValue` 或 `pcf8574_io`，再按协议组装 `control` 帧写入 UART2；STM32 通过 USART1 的 DMA + IDLE 方式接收并解析 `turn`、`power`、`pwm`，更新电机 PWM 和方向。与此同时，STM32 每 100 ms 通过串口上报 `status` 帧，`uart_recv_task` 将 `distance`、`carPower`、`L_speed`、`R_speed` 写入全局数据区；`udp_send_task` 每 500 ms 读取 SHT20 和 AP3216C，将底盘状态与环境数据组装为遥测帧发回 PC；`oled_show_task` 每 50 ms 刷新本地 OLED，并在自动模式下执行避障逻辑。图 1-6 给出了主要消息的顺序。"
+
+[[sections]]
+type = "figure"
+path = "figures/fig_sequence.png"
+caption = "图 1-6  系统通信时序图"
+width = 14.0
+
+[[sections]]
+type = "p"
+text = "从数据流向上看，系统中的数据可分为三类：控制量、底盘状态量和环境量。控制量由上位机产生，经 UDP、cJSON 和 UART 转换为 STM32 的控制帧；底盘状态量由 STM32 采集并周期上报；环境量由 Hi3861 通过 I2C 读取。三类数据最终在 `systemValue` 和 `pcf8574_io` 中汇聚，再分别供 OLED 显示、自动避障、遥测上传和 PC 报警使用。表 1-12 对主要变量和字段进行了归纳（表中 `systemValue` 的成员省略了 `systemValue.` 前缀，其余为全局或局部变量）。"
+
+[[sections]]
+type = "table"
+caption = "表 1-12  系统主要数据结构与数据来源"
+headers = ["变量 / 字段", "类型或范围", "数据来源", "用途"]
+widths = [4.1, 3.1, 3.9, 3.4]
+rows = [
+  ["car_status", "枚举，1～10", "UDP 控制指令、自动避障逻辑", "OLED 状态显示、运动控制"],
+  ["left_motor_speed / right_motor_speed", "u16，编码器计数", "STM32 status 帧", "OLED 显示、遥测上报"],
+  ["battery_voltage", "u16，mV", "STM32 status 帧（INA219）", "OLED 显示、遥测上报"],
+  ["distance", "u16，0 表示无回波", "STM32 status 帧（超声波）", "自动避障判断、遥测上报"],
+  ["auto_abstacle_flag", "0 / 1", "UDP autoMode 指令", "自动避障开关"],
+  ["base_pwm_speed_value", "20 / 70 / 190", "UDP carSpeed 指令", "速度档位；与基础 PWM 相加"],
+  ["L_PWM_Value / R_PWM_Value", "默认 350", "全局变量初值", "前进、后退的 PWM 基数"],
+  ["udp_socket_fd", "int", "socket() 创建", "UDP 收发套接字"],
+  ["pcf8574_io", "8 位扩展 IO", "UDP 指令、避障逻辑", "风扇、蜂鸣器、LED 输出"],
+  ["temperature / humidity", "float", "SHT20（I2C0）", "遥测上报"],
+  ["ir / als / ps", "u16", "AP3216C（I2C0）", "遥测上报、上位机显示"],
+  ["client", "sockaddr_in", "最近一次 recvfrom 的发送方", "遥测回传目标地址"],
+]
+
+[[sections]]
+type = "p"
+text = "该通信结构具有两个特点：一是上下行分离，控制指令和状态回传分别使用独立的 UDP 端口和独立的串口帧；二是周期性数据与事件性数据并存，`status` 和遥测帧按固定周期发送，而控制帧由按键、阈值或避障事件触发。固定周期有助于上位机界面稳定刷新，事件触发则减少了不必要的串口和控制流量。需要注意的是，本设计当前没有在协议中加入序号、时间戳或确认机制，UDP 的丢包和乱序不会得到显式处理；在局域网、低负载的教学场景下影响较小，但若用于实际产品，应增加消息序号、超时重传或心跳机制。"
+
+[[sections]]
+type = "h2"
+text = "1.7  方案比较与设计取舍"
+
+[[sections]]
+type = "p"
+text = "在总体方案确定后，本项目在若干实现方案之间做了取舍。表 1-13 从主控架构、网络协议、数据格式、串口接收、避障策略和交互方式等方面总结了本设计的选择及原因。"
+
+[[sections]]
+type = "table"
+caption = "表 1-13  关键设计选择与取舍"
+headers = ["设计点", "可选方案", "本设计选择", "原因与代价"]
+widths = [2.1, 3.5, 3.2, 5.7]
+rows = [
+  ["主控架构", "单 MCU；MCU + 专用驱动", "Hi3861 + STM32", "Hi3861 负责网络、传感器和显示，STM32 负责 PWM、编码器与超声波；分工清晰、实时性较好，但增加了板间串口协议和调试环节。"],
+  ["网络协议", "TCP；UDP", "UDP", "局域网内控制指令短小、周期明确，UDP 实现简单、开销低；不保证可靠传输，需要应用层补充序号和超时。"],
+  ["数据格式", "二进制；JSON", "JSON", "cJSON 收发方便、日志可读，便于定位字段问题；平均报文约 60～170 字节，在当前带宽下开销可以接受。"],
+  ["串口接收", "纯轮询；中断 + DMA", "STM32 使用 DMA + IDLE；Hi3861 任务阻塞读", "STM32 以中断接收不定长帧，实时性较好；Hi3861 侧以阻塞读和长度判断简化实现，但在数据分片长度相等时不够稳健。"],
+  ["避障策略", "单传感器阈值；多传感器融合", "单超声波阈值 + 右转停车", "资源占用低、便于验证；无法识别障碍物方向，复杂环境中容易误判。"],
+  ["显示与交互", "本地 OLED；PC 上位机；云端", "OLED + 局域网 PC", "调试不依赖云平台，局域网内即可控制和监测；通信范围受 WiFi 覆盖限制。"],
+]
+
+[[sections]]
+type = "p"
+text = "从表中可以看出，本设计优先考虑可验证性和实现成本，对实时性、可靠性和扩展性作了折中。UDP 和 JSON 使系统能够在较短的开发周期内具备可工作的链路；STM32 的中断与 DMA 接收、Hi3861 的多任务结构则保证关键控制在正常情况下不被传感器采集长时间阻塞。后续如果要进入产品化阶段，应优先解决协议一致性、UDP 可靠性、自动/手动互锁和速度闭环等问题，这些将在第 4 章进一步讨论。"
+
+[[sections]]
+type = "h1"
+text = "2  相应功能模块的运行结果"
+
+[[sections]]
+type = "p"
+text = "本章给出开发环境、基础实验模块和整车系统的运行结果。测试使用 FS-Hi3861 V4.2 开发板、CH340 数据线、2.4 GHz 热点、STM32 驱动板以及装有 Qt 程序的 PC；编译、烧录和串口监视均在 DevEco Device Tool 中完成。"
+
+[[sections]]
+type = "h2"
+text = "2.1  编译与烧录结果"
+
+[[sections]]
+type = "p"
+text = "在 `demo_sy/BUILD.gn` 中启用 `smartCar_uart_udp`（或基础实验例程）后执行构建任务，终端输出编译进度并在末尾显示 `wifiiot_hispark_pegasus build success`，构建耗时约 30 s～1 min。生成的固件包括 `Hi3861_wifiiot_app_allinone.bin`、`Hi3861_wifiiot_app_burn.bin` 等，位于 `src\\out\\hispark_pegasus\\wifiiot_hispark_pegasus\\`。图 2-1 为烧录过程的终端输出。"
+
+[[sections]]
+type = "figure"
+path = "screenshots/03_upload_log.png"
+caption = "图 2-1  烧录过程（HiBurn 串口下载）"
+width = 12.5
+
+[[sections]]
+type = "p"
+text = "烧录时，工具提示“Connecting, please reset device...”，按下开发板复位键后进入 loader，依次擦除 flash 并写入固件；烧录完成后按复位键运行程序。需注意先关闭串口监视器、确认 COM 口为 CH340 对应的端口，否则会出现端口占用或超时。"
+
+[[sections]]
+type = "h2"
+text = "2.2  LED 闪烁实验"
+
+[[sections]]
+type = "p"
+text = "LED 接 PCF8574 的 P2，程序令 p2 交替为 0 和 1，每次延时 1 s。实验现象为：LED 以 1 s 间隔亮灭，共亮灭 3 次，若采用循环结构则每轮之间再间隔 1 s。图 2-2 为实验代码在 VS Code 中的编辑界面。"
+
+[[sections]]
+type = "figure"
+path = "screenshots/01_led_code_crop.png"
+caption = "图 2-2  LED 闪烁实验代码"
+width = 11.5
+
+[[sections]]
+type = "h2"
+text = "2.3  风扇控制实验"
+
+[[sections]]
+type = "p"
+text = "风扇接 P0，程序令 p0 置 1 并写 PCF8574，延时 2 s 后置 0 再写，延时 3 s，循环执行。实验现象为：风扇转动 2 秒后停止 3 秒，随后重复；改变延时参数可直观改变节奏。该实验验证了 PCF8574 的输出写入与风扇的高电平有效特性。"
+
+[[sections]]
+type = "h2"
+text = "2.4  OLED 下落动画实验"
+
+[[sections]]
+type = "p"
+text = "程序使用 8 号字在 8 行页（row=0～7）中逐行显示“hello world”，每行停留 200 ms，然后用空格覆盖当前行。实验现象为：字符从屏幕第一行开始向下“下落”，依次经过 8 个位置后回到顶部循环；由于擦除只针对当前行，画面无整屏闪烁。字符经过顶部 16 行时为黄色，进入下方 48 行后变为蓝色，这是屏幕的双色结构造成的正常现象。"
+
+[[sections]]
+type = "p"
+text = "在调试过程中还验证了 16 号字的坐标规则（y 参数在驱动内部乘以 2）和 8 号字的 6×8 字符宽度；若一次擦除的空格数少于字符宽度，屏幕会留下残影，本设计按 11 个字符宽度擦除，边缘干净。"
+
+[[sections]]
+type = "h2"
+text = "2.5  温湿度采集与阈值控制实验"
+
+[[sections]]
+type = "p"
+text = "程序在 OLED 上分两行显示 `temp: xx.xx` 和 `hum: xx.xx`，并依据 25 ℃ / 55%RH 阈值控制蜂鸣器和风扇。实验现象为：屏幕显示的温度、湿度随环境变化；用热源靠近 SHT20 或对其哈气时，温度、湿度升高；当温度达到或超过 25 ℃ 时蜂鸣器响，降到 25 ℃ 以下停止；当湿度达到或超过 55%RH 时风扇转并显示“FAN ON”，低于阈值后风扇停并显示“FAN OFF”。测试记录如表 2-1 所示。"
+
+[[sections]]
+type = "table"
+caption = "表 2-1  阈值控制测试记录"
+headers = ["条件", "温度", "湿度", "蜂鸣器 P1", "风扇 P0 / 显示"]
+widths = [3.0, 2.4, 2.6, 3.2, 3.4]
+rows = [
+  ["常温（示例）", "23.34 ℃", "56.23%RH", "停（1）", "转（1）/ FAN ON"],
+  ["温度升高", "≥25 ℃", "—", "响（0）", "由湿度决定"],
+  ["温度降低", "<25 ℃", "—", "停（1）", "由湿度决定"],
+  ["湿度降低", "—", "<55%RH", "由温度决定", "停（0）/ FAN OFF"],
+]
+
+[[sections]]
+type = "h2"
+text = "2.6  小车系统与上位机联调"
+
+[[sections]]
+type = "p"
+text = "将小车程序烧录到 Hi3861，驱动板烧录 STM32 固件，上电后将热点信息配置为与代码一致，OLED 显示本机 IP 和“wifi yes.”；在 Qt 上位机输入该 IP，点击电源、自动、方向、速度、RGB、风扇、蜂鸣器等控件，观察小车运动和界面变化。主要测试项目如表 2-2 所示。"
+
+[[sections]]
+type = "table"
+caption = "表 2-2  小车联调测试用例"
+headers = ["测试项", "操作", "预期现象", "结果"]
+widths = [2.8, 4.2, 4.6, 2.9]
+rows = [
+  ["联网与显示", "上电连接热点", "OLED 显示 IP/电压/状态，串口打印 IP", "正常"],
+  ["电源控制", "点击电源开关", "发送 on/off，小车电源状态切换", "正常"],
+  ["运动控制", "按前进/后退/左/右，松开", "对应运动，松开后停止", "正常"],
+  ["速度调节", "选 low/middle/high", "PWM 随档位变化，速度改变", "正常"],
+  ["RGB 灯", "设置颜色并点击 RGB", "AW2013 输出对应颜色", "正常"],
+  ["蜂鸣器", "按下/松开蜂鸣器按钮", "响/停", "正常"],
+  ["风扇", "点击风扇按钮", "风扇转/停", "下位机字段大小写需统一（见 3.4）"],
+  ["环境数据", "观察上位机进度条", "温湿度、光照、接近、红外实时更新", "正常"],
+  ["阈值报警", "温度/接近超过上位机阈值", "对应进度条变红并播放声音", "正常"],
+  ["自动避障", "打开自动模式", "检测到障碍时转向/停车并鸣叫", "正常"],
+]
+
+[[sections]]
+type = "p"
+text = "联调结果表明：上位机与 Hi3861 的 UDP 通信正常，指令能够按预期改变小车运动状态；传感器数据能够以 500 ms 周期回传并刷新界面；上位机的阈值报警能够在超限时触发声音和颜色变化。存在的细节问题（风扇字段大小写、RGB 关闭、自动模式与手动模式切换等）将在第 3、4 章说明。整体上，系统达到了“远程控制 + 环境感知 + 状态显示 + 声光报警”的设计目标。"
+
+[[sections]]
+type = "h2"
+text = "2.7  测试方案与性能估算"
+
+[[sections]]
+type = "p"
+text = "系统测试分为模块测试、集成测试和场景测试三个层次。模块测试在 `demo_sy` 的基础例程中逐个验证 PCF8574、SSD1306、SHT20 等驱动；集成测试将 Hi3861 与 STM32 通过 UART 连接，验证控制帧和状态帧的双向传输；场景测试在上位机上执行电源、方向、速度、自动/手动、阈值报警等操作，并观察小车运动和界面变化。测试中使用 DevEco 的串口监视器查看启动日志和 `printf` 输出，用 OLED 和 Qt 界面观察状态，用串口工具辅助确认 JSON 报文。"
+
+[[sections]]
+type = "p"
+text = "在通信负载方面，可以按代码中的任务周期和代表性报文长度进行估算。`udp_send_task` 每次发送的遥测帧约 173 字节（按示例 JSON 统计），发送周期为 500 ms，平均约 346 字节/秒；STM32 的 `status` 帧约 73 字节、周期 100 ms，平均约 730 字节/秒；控制帧约 62 字节，只在按键或自动避障事件发生时发送。UART2 采用 115200 bps、8N1，理论有效数据率约 11.5 KB/s，因此现有状态帧的串口负载不到链路容量的十分之一，余量充足。"
+
+[[sections]]
+type = "p"
+text = "从实时性看，底盘状态的刷新周期为 100 ms，OLED 的标称刷新周期为 50 ms，上位机遥测周期为 500 ms；也就是说，操作者看到的界面数据最坏情况下存在约 0.5 s 的采样/发送延迟，而控制链路受任务调度、UART 传输和 STM32 解析影响，没有在协议中标记时间戳，难以从现有日志精确测量端到端时延。表 2-3 汇总了主要时序和带宽估算，便于后续优化时定位瓶颈。"
+
+[[sections]]
+type = "table"
+caption = "表 2-3  系统时序与通信负载估算"
+headers = ["项目", "数值 / 估算", "依据", "说明"]
+widths = [3.4, 3.2, 4.2, 3.6]
+rows = [
+  ["STM32 状态上报周期", "约 100 ms", "STM32 主循环定时", "速度、电压、距离状态刷新"],
+  ["Hi3861 遥测周期", "约 500 ms", "udp_send_task 中 usleep(500*1000)", "上位机界面刷新；未计处理时间"],
+  ["OLED 刷新周期", "标称 50 ms", "oled_show_task 中 usleep(50*1000)", "遇障碍时会额外等待 500 ms"],
+  ["LED 状态翻转", "约 250 ms", "50 ms 循环计数每 5 次翻转", "运行指示灯"],
+  ["遥测帧长度", "约 173 字节", "按示例 JSON 统计", "随数值位数变化"],
+  ["遥测平均带宽", "约 346 字节/秒", "173 B ÷ 0.5 s", "未计 UDP 与 IP 头"],
+  ["STM32 状态帧长度", "约 73 字节", "按示例 JSON 统计", "每 100 ms 一帧"],
+  ["UART2 平均负载", "约 730 字节/秒（状态）", "73 B ÷ 0.1 s", "远低于 115200 bps 约 11.5 KB/s"],
+  ["任务栈", "每任务 5 KB，共 20 KB", "代码中 stack_size = 1024*5", "不含系统与其他内存"],
+]
+
+[[sections]]
+type = "h2"
+text = "2.8  测试结果分析与局限"
+
+[[sections]]
+type = "p"
+text = "从测试结果看，系统的核心链路能够工作：基础实验例程能够驱动 LED、风扇、OLED 和 SHT20；小车端能够联网并通过 UDP 接收上位机指令；OLED 与 Qt 界面能够显示状态和环境数据；自动避障在近距离障碍物条件下能够触发转向、停车并驱动蜂鸣器。表 2-2 已列出主要测试项目及结果，因此这里不逐项重复。"
+
+[[sections]]
+type = "p"
+text = "但测试也暴露出一些局限：一是当前测试以功能验收为主，没有使用示波器、逻辑分析仪或网络抓包工具对端到端时延、UDP 丢包率和 WiFi 断线重连进行定量统计；二是部分功能仍不完整，例如风扇字段大小写不一致、RGB 关闭逻辑未实现、自动模式会覆盖手动指令，电池低于 10 V 的保护逻辑在源码中仍被 `#if 0` 关闭；三是超声波阈值仅做一次判断，未进行滤波；四是测试时间较短，没有覆盖长时间运行、异常断网和传感器失效等可靠性场景。上述问题分别在第 3 章和表 4-1 中给出原因分析与改进优先级。"
+
+[[sections]]
+type = "h1"
+text = "3  实验心得"
+
+[[sections]]
+type = "p"
+text = "课程设计过程中遇到的问题涉及环境搭建、编译构建、串口烧录、外设驱动、显示效果和系统联调等多个层面。下面按类别记录典型问题、原因分析和解决方法。"
+
+[[sections]]
+type = "h2"
+text = "3.1  环境配置与编译问题"
+
+[[sections]]
+type = "p"
+text = "**（1）DevEco 版本与工程不匹配。**工程 `.deveco` 的 Core Version 为 3.1.400，若安装的 DevEco 插件版本过新（如 3.1.600），可能出现工程导入或构建兼容问题；最终安装 3.1.400 版本，使工程、SDK 与插件版本一致，问题消失。"
+
+[[sections]]
+type = "p"
+text = "**（2）工具链 Python 版本。**鸿蒙 SDK 的构建脚本依赖 `ohos-build`，需使用工具链自带的 Python 3.8.10；本机系统 Python 为 3.13，若被构建脚本调用会出现语法/依赖不兼容。正确做法是让 DevEco 使用工具链目录下的 Python，并避免环境变量错误覆盖。"
+
+[[sections]]
+type = "p"
+text = "**（3）首次构建报“找不到解释器 / Could not execute interpreter”。**检查发现 SDK 压缩包内自带的 `src\\out` 目录中的 `build.ninja` 硬编码了打包作者的 Python 路径（`D:\\ProgramData\\python\\python388\\python.exe`）。由于 `out` 是构建产物而非源码，删除 `src\\out`（以及 `.deveco\\build`）后重新执行 `hb build`，构建系统重新生成 ninja 文件，问题解决。"
+
+[[sections]]
+type = "p"
+text = "**（4）hb set 命令的使用。**演练中曾在命令后附加中文注释（如 `hb set  :: ...`），`hb` 将 `::` 当作参数而报错。正确做法是单独执行 `hb set`，在交互提示中直接回车使用默认产品 `wifiiot_hispark_pegasus`。"
+
+[[sections]]
+type = "h2"
+text = "3.2  烧录与串口问题"
+
+[[sections]]
+type = "p"
+text = "**（1）切换例程后链接报“multiple definition of PCF8574_Init”。**如图 3-1 所示。原因是旧例程的 `libbase_led_example.a` 仍留在 `out/.../ohos/libs` 中，而 SCons 会把 `ohos/libs` 下所有静态库一起链接；新旧例程都编译了 `hal_bsp_pcf8574.c`，造成重复定义。解决方法是在 `demo_sy/BUILD.gn` 中只保留一个 feature，并执行 `clean` 后再构建（或直接删除 `out` 目录）。这提示我们：切换例程、修改构建配置后，彻底清理比增量构建更可靠。"
+
+[[sections]]
+type = "figure"
+path = "screenshots/02_build_error.png"
+caption = "图 3-1  切换例程后出现的重复定义错误"
+width = 12.5
+
+[[sections]]
+type = "p"
+text = "**（2）烧录超时“Wait connect success flag (hisilicon) overtime”。**如图 3-2 所示。原因是在工具提示“Connecting, please reset device...”的窗口内没有让开发板复位/上电，bootloader 未进入下载模式。解决方法是重新点 Upload，在看到提示后立即按下开发板复位键；同时确认 CH340 的 COM 口（示例环境为 COMx）、关闭占用串口的监视器，若不稳定可降低波特率至 115200。另需注意 `deveco.ini` 中的 `upload_port` 要与实际端口一致（模板曾为 COMx）。"
+
+[[sections]]
+type = "figure"
+path = "screenshots/04_upload_timeout.png"
+caption = "图 3-2  烧录等待连接超时"
+width = 12.5
+
+[[sections]]
+type = "p"
+text = "**（3）串口监视与端口占用。**烧录前如果 Monitor 处于打开状态，会出现端口被占用；应先关闭监视器再烧录，烧录完成后重新打开监视。另外，开发板复位后串口会输出启动日志，可利用其判断程序是否正常运行。"
+
+[[sections]]
+type = "h2"
+text = "3.3  外设驱动与显示问题"
+
+[[sections]]
+type = "p"
+text = "**（1）OLED 显示“变色”。**屏幕为 0.96 英寸“黄+蓝”双色模块，顶部 16 行为黄色、其余 48 行为蓝色，因此文字下落时颜色会从黄变蓝；这是硬件特性，无法通过软件改变。若只需要单色观感，可将下落范围限制在 y=2～7 的蓝色区域。"
+
+[[sections]]
+type = "p"
+text = "**（2）OLED 闪烁。**最初每帧调用 `SSD1306_CLS()` 清屏，整屏瞬间黑屏造成闪烁。改为用 `SSD1306_ShowStr()` 写空格只擦除当前行，开机时也逐行写空格清屏，闪烁消失。"
+
+[[sections]]
+type = "p"
+text = "**（3）坐标与字号。**`SSD1306_ShowStr` 的 8 号字为 6×8 点阵、一行高一页；16 号字为 8×16 点阵且在函数内部执行 `y *= 2`，所以 16 号字的行坐标应按 0、1、2……传入（分别对应第 0～1、2～3、4～5 页）。字库仅包含 ASCII 字符，若传入中文会导致字库索引越界，因此提示文本使用英文。"
+
+[[sections]]
+type = "p"
+text = "**（4）PCF8574 引脚极性。**P0 风扇（1 转 0 停）、P1 蜂鸣器（0 响 1 停）、P2 LED（0 亮 1 灭）。一开始对“高响低停/低响高停”的表述产生混淆，后来通过查看指令文档（`carBuzzer:0` 开、`carFan:1` 开）、参考小车例程中的初始化注释并用实验观察确认，得出上述结论。这说明阅读器件手册、参考已有程序和实际测量三者结合的重要性。"
+
+[[sections]]
+type = "h2"
+text = "3.4  系统联调中的协议与逻辑问题"
+
+[[sections]]
+type = "p"
+text = "**（1）字段大小写不一致。**上位机发送的风扇字段为 `carFan`，而 Hi3861 小车的 `udp_recv_task.c` 中解析的是 `carFAN`，导致点击上位机风扇按钮无响应。定位方法是查看串口打印的原始 UDP 数据和 cJSON 解析分支；解决方法是统一字段（按指令文档改为 `carFan`，或双方约定一致），并在协议文档中固定字段大小写。此类问题提醒我们：跨端协议应文档化，最好用常量/宏或协议生成代码避免手误。"
+
+[[sections]]
+type = "p"
+text = "**（2）遥测数据要等上位机先发数据。**`udp_send_task` 使用全局 `client` 地址，而该地址只在 `udp_recv_task` 收到报文时更新，因此上位机打开后若未发送任何指令，界面暂时不会刷新。可在程序启动时向广播地址发送或由上位机定时发送心跳包解决。"
+
+[[sections]]
+type = "p"
+text = "**（3）自动避障覆盖手动控制。**`oled_show_task` 在自动模式开启时会持续发送运动帧，此时手动方向按钮的指令会被覆盖；调试时应先关闭自动模式，或设计“自动/手动”互锁逻辑。"
+
+[[sections]]
+type = "p"
+text = "**（4）RGB 按钮的关闭逻辑。**上位机 `on_pushButtonRGB_clicked` 中只切换按钮图标，仍发送当前 R/G/B 值，未真正发送 `0,0,0` 关闭灯；可在关闭分支中修改发送值。此外，界面上的湿度、光照、红外阈值尚未接入报警逻辑。"
+
+[[sections]]
+type = "p"
+text = "**（5）串口帧接收的鲁棒性。**`uart_recv_task` 以“本次读取长度小于上次长度”判断帧结束，当数据恰好被分成长度相同的片段时可能漏判；STM32 端使用 DMA + IDLE 中断，建议 Hi3861 端也采用帧头/帧尾或超时机制，或统一通过长度字段解析。"
+
+[[sections]]
+type = "p"
+text = "**（6）NFC 读取失败会提前返回。**程序开头读取 NFC 的 NDEF 数据，若 `NT3HReadHeaderNfc` 或 `get_NDEFDataPackage` 失败会直接 `return`，导致后续连接 WiFi 和创建任务都不执行。板载 NFC 正常时无影响，但为提高健壮性，应把 NFC 读取改为可选，失败时仅打印告警。"
+
+[[sections]]
+type = "table"
+caption = "表 3-1  主要问题与解决方法汇总"
+headers = ["问题", "原因", "解决方法"]
+widths = [5.0, 5.2, 4.3]
+rows = [
+  ["首次构建失败，找不到解释器", "SDK 附带 out 中的 ninja 文件硬编码了打包者 Python 路径", "删除 out 后重新构建"],
+  ["切换例程后链接报函数重定义", "旧例程静态库残留在 ohos/libs，SCons 链接所有 .a", "只启用一个例程，先 clean 再 build"],
+  ["烧录超时 Wait connect success flag", "未在提示窗口内复位板子，或串口被占用/端口不对", "关闭监视器，确认实际 COM 口，在规定窗口按复位"],
+  ["OLED 文字“变色”", "黄蓝双色屏，顶部 16 行黄、其余蓝", "属正常现象；如需单色限制在 y=2～7"],
+  ["OLED 清屏闪烁", "每帧调用 SSD1306_CLS 整屏刷新", "用 ShowStr 写空格局部擦除"],
+  ["16 号字换行位置不对", "驱动内部 y*=2，y 为行号而非页号", "下一行传 y=1"],
+  ["风扇按钮无效", "Qt 发 carFan，Hi3861 解析 carFAN", "统一字段大小写"],
+  ["上位机初始无数据", "Hi3861 需先收到一次 UDP 才能得到 client 地址", "上位机先发一帧或发心跳"],
+]
+
+[[sections]]
+type = "h2"
+text = "3.5  几点体会"
+
+[[sections]]
+type = "p"
+text = "通过本次课程设计，有三点体会较深：一是“分层与接口先行”能显著降低联调难度，Qt、Hi3861、STM32 各自职责清晰，出现问题时可以先通过串口/网络日志判断出问题的层级；二是要重视构建环境和工具链，版本不匹配、残留产物、路径问题都可能表现为“代码错误”，学会看日志和清理重试是基本能力；三是硬件问题要用实验验证，引脚极性、上电默认状态、屏幕颜色分区等不能只凭文档描述，要结合指令文档、驱动代码和实测现象综合判断。"
+
+[[sections]]
+type = "h2"
+text = "3.6  分层调试方法小结"
+
+[[sections]]
+type = "p"
+text = "经过上述问题的处理，本次设计逐渐形成了一套按层次定位问题的调试方法：先确认工具链和构建产物，再确认板级外设的供电、地址和时序，随后检查主控之间的串口数据，最后联调网络与上位机。每一层都有相对独立的观察手段，出现异常时先判断问题属于哪一层，再修改对应代码，可以避免在同一时间改动多处而引入新的不确定性。表 3-2 对这一方法进行了归纳。"
+
+[[sections]]
+type = "table"
+caption = "表 3-2  分层调试对象与典型问题"
+headers = ["层次", "观察对象", "主要手段", "典型问题"]
+widths = [2.4, 4.0, 4.2, 4.0]
+rows = [
+  ["构建 / 工具链", "编译日志、out 目录、hb 版本", "DevEco 任务、clean、hb build", "解释器路径错误、重复定义"],
+  ["板级外设", "I2C 地址、OLED 页面、PCF8574 引脚", "串口打印、器件手册、对比实验", "地址错误、引脚极性、16pt 坐标"],
+  ["主控通信", "UART2 帧内容、cJSON 解析结果", "串口监视器、printf、空指针检查", "字段大小写、帧尾判断、粘包"],
+  ["网络 / 上位机", "IP、UDP 端口、client 地址、界面数据", "OLED 显示 IP、Qt 调试输出、串口日志", "IP 不匹配、上位机未发首帧、报警阈值"],
+  ["场景行为", "运动、距离、自动模式、报警", "手动/自动操作、障碍物、环境变化", "自动/手动互锁、阈值、避障策略"],
+]
+
+[[sections]]
+type = "p"
+text = "在具体操作上，调试顺序遵循“先最小系统，后外设；先单模块，后联调；先日志，后猜原因”的原则。每次只改变一个变量，并在修改后清理构建产物、重新烧录，确认结果可复现；对于串口和网络问题，尽量打印原始报文，而不是只看解析后的结果。虽然这套方法不能替代系统的可观测性建设，但在本次课程设计的资源条件下，它显著减少了定位问题所需的时间。"
+
+[[sections]]
+type = "h1"
+text = "4  课程设计总结"
+
+[[sections]]
+type = "h2"
+text = "4.1  完成情况与收获"
+
+[[sections]]
+type = "p"
+text = "本课程设计完成了一个由 Hi3861 主控、STM32 驱动板和 Qt 上位机构成的智能环境感知小车系统，具体包括：搭建了 DevEco + 工具链 + hb 的鸿蒙开发环境，掌握了工程构建、固件烧录与串口调试流程；完成了 PCF8574 IO 扩展（LED、风扇、蜂鸣器）、SSD1306 OLED、SHT20 温湿度、AW2013 RGB、AP3216C 环境传感器等模块的驱动与实验验证；实现了 LED 亮灭三次、风扇转 2 秒停 3 秒、OLED 字符下落、温湿度阈值报警等基础功能；完成了小车端 WiFi/UDP 通信、UART 与 STM32 的 JSON 协议交互、OLED 状态显示、自动避障以及 Qt 上位机的远程控制、数据显示和声光报警。"
+
+[[sections]]
+type = "p"
+text = "通过本设计，加深了对嵌入式系统层次结构、RTOS 任务划分、I2C/UART/UDP 通信、JSON 数据交互、中断与 DMA、传感器采集和执行器控制的理解；提高了查阅数据手册、阅读工程代码、使用调试工具和解决实际问题的能力；也体会到软件工程中模块化、协议规范和版本管理的重要性。这些收获对今后从事嵌入式系统开发和智能硬件项目具有积极作用。"
+
+[[sections]]
+type = "h2"
+text = "4.2  不足与改进方向"
+
+[[sections]]
+type = "p"
+text = "回顾整个设计，还存在以下不足和改进空间：（1）上位机与下位机的部分协议字段大小写不一致（`carFan`/`carFAN`），需统一并补充协议文档与联调测试；（2）LED/RGB 等执行器状态没有形成闭环反馈，上位机无法显示实际灯效和风扇状态；（3）自动避障控制较简单，仅按阈值右转/前进，缺少多方向避障、速度调节和手动/自动互锁，且自动模式会覆盖手动指令；（4）速度控制为开环 PWM，编码器值仅用于显示和上报，未实现 PID 闭环调速；（5）超声波距离只做简单判断，未做多次采样滤波，距离为 0（无回波）时的处理也较粗糙；（6）上位机的湿度、光照、红外阈值未接入报警，RGB 关闭按钮逻辑未完善；（7）串口接收帧边界判断不够健壮，可增加帧头/帧尾或使用空闲中断配合任务通知；（8）系统缺少掉线重连、运行日志、参数保存和 OTA 升级等功能。后续可从协议统一、闭环控制、传感器滤波、界面完善和系统可靠性等方面继续改进。"
+
+[[sections]]
+type = "h2"
+text = "4.3  后续优化方案与优先级"
+
+[[sections]]
+type = "p"
+text = "针对上述不足，后续优化可以按“先保证协议正确性，再提高控制质量，最后扩展系统能力”的顺序推进。优先级定义如下：P0 表示影响正确性、需要优先修复的问题；P1 表示影响控制质量和安全性的功能；P2 表示提升可维护性和产品化程度的功能。表 4-1 给出了主要优化项、目标和改动方向。"
+
+[[sections]]
+type = "table"
+caption = "表 4-1  后续优化项与优先级"
+headers = ["优先级", "优化项", "目标", "主要改动"]
+widths = [1.6, 3.4, 4.6, 4.9]
+rows = [
+  ["P0", "统一通信协议字段", "消除 carFan/carFAN 等大小写差异", "协议文档 + 两端解析代码统一"],
+  ["P0", "遥测启动与心跳", "上位机打开后无需先发指令也能看到数据", "启动广播 / 上位机心跳 / 更新 client"],
+  ["P1", "电池低压保护", "低于阈值时停车并告警", "启用并完善当前被 #if 0 关闭的低压逻辑"],
+  ["P1", "超声波滤波", "减少单次异常导致的误避障", "多次采样、中值或滑动平均"],
+  ["P1", "自动 / 手动互锁", "避免自动帧覆盖手动指令", "状态机 / 命令优先级"],
+  ["P1", "速度闭环", "提高不同负载下的速度稳定性", "编码器反馈 + PID / PWM 调整"],
+  ["P2", "参数配置与运行日志", "便于标定和复盘", "参数区 / 串口命令 / 日志文件"],
+  ["P2", "远端管理与 OTA", "支持远程监测与升级", "MQTT / HTTPS + 引导程序"],
+]
+
+[[sections]]
+type = "p"
+text = "其中，P0 两项改动小、收益大，应最先完成；P1 中的自动/手动互锁和低压保护直接关系到运行安全，建议在速度闭环之前实现；P2 面向系统化和产品化，可在原型稳定后逐步推进。这些改动不需要推翻现有的“上位机—Hi3861—STM32”分层架构，大多数可以在当前协议的字段内部完成，但需要同步补充协议测试和回归测试，避免修复一个问题又引入新的通信问题。"
+
+[[sections]]
+type = "p"
+text = "总体而言，本课程设计完成的是一个可运行、可扩展的原型系统。它验证了分层架构、异构主控、传感器采集和网络交互的可行性，也暴露了从“能跑”到“可靠好用”之间需要补齐的工程工作。后续若继续迭代，应在保持接口清晰的前提下，优先建立可重复的测试方法和可观测的运行日志，再逐步完善控制算法与产品化功能。"
+
+[[sections]]
+type = "h1"
+text = "参考文献"
+
+[[sections]]
+type = "ref"
+text = "[1] 华为技术有限公司. Hi3861V100 数据手册与硬件设计指南[Z]. 2020."
+
+[[sections]]
+type = "ref"
+text = "[2] 华为技术有限公司. OpenHarmony LiteOS-M 内核开发指南[Z]. 2022."
+
+[[sections]]
+type = "ref"
+text = "[3] Sensirion AG. SHT2x Humidity and Temperature Sensor Datasheet[Z]. 2014."
+
+[[sections]]
+type = "ref"
+text = "[4] Solomon Systech. SSD1306 128×64 Dot Matrix OLED/PLED Segment/Common Driver Datasheet[Z]."
+
+[[sections]]
+type = "ref"
+text = "[5] Lite-On Semiconductor. AP3216C Digital Ambient Light Sensor and Proximity Sensor Datasheet[Z]."
+
+[[sections]]
+type = "ref"
+text = "[6] Texas Instruments. INA219 Zero-Drift, Bidirectional Current/Power Monitor Datasheet[Z]."
+
+[[sections]]
+type = "ref"
+text = "[7] STMicroelectronics. STM32G030x8/STM32G030xB Datasheet[Z]. 2020."
+
+[[sections]]
+type = "ref"
+text = "[8] Qt Company. Qt 5.4 Documentation[EB/OL]. https://doc.qt.io/qt-5/, 2026."
+
+[[sections]]
+type = "ref"
+text = "[9] 北京华清远见教育科技有限公司. FS-Hi3861-V4.2 开发板用户手册与智能小车实验指导[Z]. 2023."
+
+[[sections]]
+type = "ref"
+text = "[10] Dave Gamble, Alan Ott. cJSON: Ultralightweight JSON parser in ANSI C[EB/OL]. https://github.com/DaveGamble/cJSON, 2024."
+
+[[sections]]
+type = "h1"
+text = "附录 A  主要源程序"
+
+[[sections]]
+type = "p"
+text = "下面给出本课程设计基础实验与小车综合程序的主要源程序。为节省版面，程序中的部分重复注释有删减，完整工程见提交的源代码目录。"
+
+[[sections]]
+type = "h2"
+text = "A.1  LED 亮灭三次（base_led_example.c）"
+
+[[sections]]
+type = "code"
+text = '''
+/* base_led_example.c：LED 亮灭 3 次，每次 1 秒 */
+#include <stdio.h>
+#include <unistd.h>
+#include "ohos_init.h"
+#include "cmsis_os2.h"
+#include "hal_bsp_pcf8574.h"
+#include "hal_bsp_structAll.h"
+
+#define BLINK_TIMES 3
+#define BLINK_DELAY 1
+
+static void main(void)
+{
+    /* p2 = 1：上电时 LED 保持熄灭 */
+    tn_pcf8574_io_t pcf8574_io = {.bit = {0, 1, 1}};
+    PCF8574_Init();
+
+    while (1) {
+        for (int i = 0; i < BLINK_TIMES; i++) {
+            pcf8574_io.bit.p2 = 0;          /* P2 低电平 -> LED 点亮 */
+            PCF8574_Write(pcf8574_io.all);
+            sleep(BLINK_DELAY);             /* 亮 1 秒 */
+            pcf8574_io.bit.p2 = 1;          /* P2 高电平 -> LED 熄灭 */
+            PCF8574_Write(pcf8574_io.all);
+            sleep(BLINK_DELAY);             /* 灭 1 秒 */
+        }
+        sleep(BLINK_DELAY);                 /* 三次结束后再延时 1 秒 */
+    }
+}
+SYS_RUN(main);'''
+
+[[sections]]
+type = "h2"
+text = "A.2  风扇转 2 秒停 3 秒"
+
+[[sections]]
+type = "code"
+text = '''
+/* 风扇接 PCF8574 的 P0：1 转，0 停 */
+#include <stdio.h>
+#include <unistd.h>
+#include "ohos_init.h"
+#include "cmsis_os2.h"
+#include "hal_bsp_pcf8574.h"
+#include "hal_bsp_structAll.h"
+
+static void main(void)
+{
+    tn_pcf8574_io_t pcf8574_io = {.bit = {0, 1, 1}}; /* P0=0 风扇停 */
+    PCF8574_Init();
+
+    while (1) {
+        pcf8574_io.bit.p0 = 1;              /* 风扇转 */
+        PCF8574_Write(pcf8574_io.all);
+        usleep(2000 * 1000);                /* 转 2 秒 */
+        pcf8574_io.bit.p0 = 0;              /* 风扇停 */
+        PCF8574_Write(pcf8574_io.all);
+        usleep(3000 * 1000);                /* 停 3 秒 */
+    }
+}
+SYS_RUN(main);'''
+
+[[sections]]
+type = "h2"
+text = "A.3  OLED 字符下落（base_ssd1306_example.c）"
+
+[[sections]]
+type = "code"
+text = '''
+/* 8 号字 hello world 逐行下落，全程不使用 SSD1306_CLS() */
+#include <stdio.h>
+#include <unistd.h>
+#include <string.h>
+#include "ohos_init.h"
+#include "cmsis_os2.h"
+#include "hal_bsp_ssd1306.h"
+#include "hal_bsp_pcf8574.h"
+#include "hal_bsp_structAll.h"
+
+#define TEXT_WIDTH 11   /* "hello world" 共 11 个字符，8 号字每个占 6 像素 */
+#define ROW_MAX 8       /* 屏幕纵向共 8 页 */
+#define FALL_MS 200     /* 每下落一格的时间（毫秒） */
+#define CLEAR_CHARS 22  /* 22x6=132 像素，可清满整行 */
+
+static void main(void)
+{
+    unsigned char text[] = "hello world";
+    unsigned char blank[TEXT_WIDTH + 1];
+    unsigned char clear_line[CLEAR_CHARS + 1];
+    unsigned char row = 0, y;
+
+    memset(blank, ' ', TEXT_WIDTH);
+    blank[TEXT_WIDTH] = '\0';
+    memset(clear_line, ' ', CLEAR_CHARS);
+    clear_line[CLEAR_CHARS] = '\0';
+
+    PCF8574_Init();
+    SSD1306_Init();
+
+    /* 开机清屏：用空格逐行覆盖，不使用 SSD1306_CLS() */
+    for (y = 0; y < ROW_MAX; y++) {
+        SSD1306_ShowStr(0, y, clear_line, 8);
+    }
+
+    while (1) {
+        SSD1306_ShowStr(0, row, text, 8);
+        usleep(FALL_MS * 1000);
+        /* 用空格覆盖这一行，避免整屏刷新导致闪烁 */
+        SSD1306_ShowStr(0, row, blank, 8);
+        row++;
+        if (row >= ROW_MAX) {
+            row = 0;
+        }
+    }
+}
+SYS_RUN(main);'''
+
+[[sections]]
+type = "h2"
+text = "A.4  温湿度采集与阈值控制（base_sht20_example.c）"
+
+[[sections]]
+type = "code"
+text = '''
+/* 温度 >= 25 蜂鸣器报警；湿度 >= 55 风扇转并显示 FAN ON */
+#include <stdio.h>
+#include <unistd.h>
+#include "ohos_init.h"
+#include "cmsis_os2.h"
+#include "hal_bsp_sht20.h"
+#include "hal_bsp_pcf8574.h"
+#include "hal_bsp_ssd1306.h"
+#include "hal_bsp_structAll.h"
+
+#define TEMP_THRESHOLD 25.0f
+#define HUMI_THRESHOLD 55.0f
+
+static tn_pcf8574_io_t pcf8574_io;
+static unsigned char fan_on_str[] = "FAN ON ";
+static unsigned char fan_off_str[] = "FAN OFF";
+
+static void main(void)
+{
+    char temp_buf[32] = {0};
+    char humi_buf[32] = {0};
+    float temperature = 0.0f, humidity = 0.0f;
+
+    /* 初始状态：风扇停、蜂鸣器关、LED 灭 */
+    pcf8574_io.all = 0;
+    pcf8574_io.bit.p1 = 1;
+    pcf8574_io.bit.p2 = 1;
+
+    PCF8574_Init();
+    PCF8574_Write(pcf8574_io.all);
+    SHT20_Init();
+    SSD1306_Init();
+    SSD1306_CLS();
+
+    while (1) {
+        SHT20_ReadData(&temperature, &humidity);
+
+        sprintf(temp_buf, "temp: %.2f  ", temperature);
+        SSD1306_ShowStr(10, 0, (unsigned char *)temp_buf, 16);
+
+        sprintf(humi_buf, "hum: %.2f  ", humidity);
+        SSD1306_ShowStr(10, 1, (unsigned char *)humi_buf, 16);
+
+        if (temperature >= TEMP_THRESHOLD) {
+            pcf8574_io.bit.p1 = 0;          /* P1 低电平，蜂鸣器响 */
+        } else {
+            pcf8574_io.bit.p1 = 1;          /* P1 高电平，蜂鸣器停 */
+        }
+
+        if (humidity >= HUMI_THRESHOLD) {
+            pcf8574_io.bit.p0 = 1;          /* P0 高电平，风扇转 */
+            SSD1306_ShowStr(10, 2, fan_on_str, 16);
+        } else {
+            pcf8574_io.bit.p0 = 0;          /* P0 低电平，风扇停 */
+            SSD1306_ShowStr(10, 2, fan_off_str, 16);
+        }
+
+        PCF8574_Write(pcf8574_io.all);
+        usleep(300 * 1000);
+    }
+}
+SYS_RUN(main);'''
+
+[[sections]]
+type = "h2"
+text = "A.5  小车综合程序关键代码（节选）"
+
+[[sections]]
+type = "code"
+text = '''
+/* smartCar_demo.c：初始化、WiFi 连接、UDP 绑定与任务创建（节选） */
+static void smartCar_example(void)
+{
+    SSD1306_Init();   SSD1306_CLS();
+    nfc_Init();
+    PCF8574_Init();
+    IO_LED = 1;  IO_BUZZER = 1;
+    PCF8574_Write(pcf8574_io.all);
+    AW2013_Init();
+    AW2013_Control_Red(0); AW2013_Control_Green(0); AW2013_Control_Blue(0);
+    uart_init();
+    SHT20_Init();
+    AP3216C_Init();
+
+    /* 读取 NFC NDEF 数据（略） */
+
+CONNECT_WIFI:
+    if (WIFI_SUCCESS == WiFi_connectHotspots(WIFI_SSID, WIFI_PASSWORD)) {
+        oled_consle_log("wifi yes.");
+        sleep(1);
+    } else {
+        oled_consle_log("wifi no.");
+        sleep(1);
+        SSD1306_CLS();
+        goto CONNECT_WIFI;
+    }
+
+    if ((systemValue.udp_socket_fd = socket(AF_INET, SOCK_DGRAM, 0)) == -1)
+        return;
+    struct sockaddr_in local;
+    local.sin_family = AF_INET;
+    local.sin_port = htons(UDP_PORT);                 /* 7788 */
+    local.sin_addr.s_addr = inet_addr(WiFi_GetLocalIP());
+    bind(systemValue.udp_socket_fd, (const struct sockaddr *)&local, sizeof(local));
+
+    osThreadAttr_t options = {0};
+    options.name = "uart_recv_task";
+    options.priority = osPriorityNormal1;
+    options.stack_size = 1024 * 5;
+    uart_recv_task_id = osThreadNew((osThreadFunc_t)uart_recv_task, NULL, &options);
+    /* oled_show_task / udp_send_task / udp_recv_task 同理（略） */
+}
+SYS_RUN(smartCar_example);
+
+/* udp_send_task.c：每 500 ms 组装并回传状态与环境数据（节选） */
+SHT20_ReadData(&temperature, &humidity);
+AP3216C_ReadData(&ir, &als, &ps);
+cJSON *json_root = cJSON_CreateObject();
+cJSON *json_status = cJSON_CreateObject();
+cJSON *json_env = cJSON_CreateObject();
+cJSON_AddItemToObject(json_root, "carStatus", json_status);
+cJSON_AddItemToObject(json_status, "carLeftSpeed",
+                      cJSON_CreateNumber(systemValue.left_motor_speed));
+cJSON_AddItemToObject(json_status, "carRightSpeed",
+                      cJSON_CreateNumber(systemValue.right_motor_speed));
+cJSON_AddItemToObject(json_status, "carBattery",
+                      cJSON_CreateNumber(systemValue.battery_voltage));
+cJSON_AddItemToObject(json_status, "carDistance",
+                      cJSON_CreateNumber(systemValue.distance));
+cJSON_AddItemToObject(json_root, "carEnvironment", json_env);
+cJSON_AddItemToObject(json_env, "temperature", cJSON_CreateNumber(temperature));
+cJSON_AddItemToObject(json_env, "humidity", cJSON_CreateNumber(humidity));
+cJSON_AddItemToObject(json_env, "ir", cJSON_CreateNumber(ir));
+cJSON_AddItemToObject(json_env, "als", cJSON_CreateNumber(als));
+cJSON_AddItemToObject(json_env, "ps", cJSON_CreateNumber(ps));
+char *payload = cJSON_PrintUnformatted(json_root);
+sendto(systemValue.udp_socket_fd, payload, strlen(payload), 0,
+       (struct sockaddr *)&client, sizeof(client));
+cJSON_Delete(json_root);
+free(payload);
+usleep(500 * 1000);'''
