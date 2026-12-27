@@ -24,6 +24,7 @@ from .llm import extract_json
 from .retrieval import BM25Index, redact_private_text, retrieve_excerpts, tokenize
 
 SECTION_CONTENT_TYPES = ("p", "plain", "ref", "bullets", "table", "figure", "code")
+SECTION_SUBHEADING_TYPES = ("h2", "h3")
 _SECTION_DEF_NAMES = {
     "p": "pBlock",
     "plain": "plainBlock",
@@ -32,6 +33,8 @@ _SECTION_DEF_NAMES = {
     "table": "tableBlock",
     "figure": "figureBlock",
     "code": "codeBlock",
+    "h2": "h2Block",
+    "h3": "h3Block",
 }
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 
@@ -99,6 +102,7 @@ def plan_output_schema() -> dict[str, Any]:
         "properties": {
             "id": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"},
             "headings": {"type": "array", "minItems": 1, "items": heading},
+            "subheadings": {"type": "array", "items": heading},
             "goal": {"type": "string", "minLength": 1},
             "context_queries": {"type": "array", "items": {"type": "string"}},
             "requirement_ids": {"type": "array", "items": {"type": "string"}},
@@ -116,6 +120,18 @@ def plan_output_schema() -> dict[str, Any]:
         "required": ["id", "text"],
         "additionalProperties": False,
     }
+    layout = {
+        "type": "object",
+        "properties": {
+            "min_body_pages": {"type": "integer", "minimum": 0},
+            "max_body_pages": {"type": "integer", "minimum": 0},
+            "target_body_pages": {"type": "integer", "minimum": 0},
+            "cover_pages": {"type": "integer", "minimum": 0},
+            "numbering": {"type": "string", "enum": ["global", "chapter"]},
+            "h1_page_break": {"type": "boolean"},
+        },
+        "additionalProperties": False,
+    }
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "LabReport 报告大纲规划",
@@ -124,6 +140,7 @@ def plan_output_schema() -> dict[str, Any]:
             "meta": copy.deepcopy(full["properties"]["meta"]),
             "style": copy.deepcopy(full["properties"]["style"]),
             "output": {"type": "string", "minLength": 1},
+            "layout": layout,
             "requirements": {"type": "array", "items": req},
             "sections": {"type": "array", "minItems": 1, "items": unit},
         },
@@ -136,9 +153,36 @@ def validate_outline(data: Any) -> None:
     errors: list[str] = []
     if not isinstance(data, dict):
         raise SpecValidationError(["$: 大纲必须是 JSON 对象"])
-    allowed_top = {"meta", "style", "cover", "cover_paragraphs", "output", "requirements", "sections"}
+    allowed_top = {"meta", "style", "cover", "cover_paragraphs", "output", "layout", "requirements", "sections"}
     for key in sorted(set(data) - allowed_top):
         errors.append(f"$.{key}: 未知大纲字段")
+
+    layout = data.get("layout")
+    if layout is not None:
+        if not isinstance(layout, dict):
+            errors.append("$.layout: 必须是对象")
+        else:
+            allowed_layout = {
+                "min_body_pages", "max_body_pages", "target_body_pages",
+                "cover_pages", "numbering", "h1_page_break",
+            }
+            for key in sorted(set(layout) - allowed_layout):
+                errors.append(f"$.layout.{key}: 未知字段")
+            for key in ("min_body_pages", "max_body_pages", "target_body_pages", "cover_pages"):
+                if key in layout and (
+                    isinstance(layout[key], bool) or not isinstance(layout[key], int) or layout[key] < 0
+                ):
+                    errors.append(f"$.layout.{key}: 必须是非负整数")
+            if "numbering" in layout and layout["numbering"] not in ("global", "chapter"):
+                errors.append("$.layout.numbering: 必须是 global 或 chapter")
+            if "h1_page_break" in layout and not isinstance(layout["h1_page_break"], bool):
+                errors.append("$.layout.h1_page_break: 必须是布尔值")
+            if (
+                isinstance(layout.get("min_body_pages"), int)
+                and isinstance(layout.get("max_body_pages"), int)
+                and layout["min_body_pages"] > layout["max_body_pages"]
+            ):
+                errors.append("$.layout: min_body_pages 不能大于 max_body_pages")
 
     # Reuse engine meta/style checks with a dummy paragraph.
     engine_probe: dict[str, Any] = {"sections": [{"type": "p", "text": "校验"}]}
@@ -182,7 +226,7 @@ def validate_outline(data: Any) -> None:
         if not isinstance(unit, dict):
             errors.append(f"{base}: 必须是对象")
             continue
-        for key in set(unit) - {"id", "headings", "goal", "context_queries", "requirement_ids"}:
+        for key in set(unit) - {"id", "headings", "subheadings", "goal", "context_queries", "requirement_ids"}:
             errors.append(f"{base}.{key}: 未知字段")
         uid = unit.get("id")
         if not isinstance(uid, str) or not _SAFE_ID_RE.match(uid):
@@ -208,6 +252,25 @@ def validate_outline(data: Any) -> None:
                 if level < prev_level or level > prev_level + 1 and prev_level > 0:
                     errors.append(f"{hp}.level: 标题层级不能在路径中倒退或跨级跳跃")
                 prev_level = level
+        subs = unit.get("subheadings")
+        if subs is not None:
+            if not isinstance(subs, list):
+                errors.append(f"{base}.subheadings: 必须是数组")
+            else:
+                seen_sub: set[tuple[int, str]] = set()
+                for j, h in enumerate(subs):
+                    hp = f"{base}.subheadings[{j}]"
+                    if not isinstance(h, dict) or not isinstance(h.get("text"), str) or not h["text"].strip():
+                        errors.append(f"{hp}: 必须含非空 text 和整数 level")
+                        continue
+                    level = h.get("level")
+                    if isinstance(level, bool) or level not in (2, 3):
+                        errors.append(f"{hp}.level: 必须是 2 或 3")
+                        continue
+                    key = (level, h["text"].strip())
+                    if key in seen_sub:
+                        errors.append(f"{hp}.text: 重复的子标题 {h['text'].strip()!r}")
+                    seen_sub.add(key)
         if not isinstance(unit.get("goal"), str) or not unit["goal"].strip():
             errors.append(f"{base}.goal: 必须是非空写作目标字符串")
         if not isinstance(unit.get("context_queries"), list) or not all(isinstance(q, str) for q in unit.get("context_queries", [])):
@@ -292,10 +355,25 @@ def make_local_outline(workdir: str | Path, force: bool = False) -> dict[str, An
             break
 
     tpl_heads = [b for b in blocks if b.get("kind") == "heading" and "template" in b.get("roles", []) and len(b["text"]) <= 60]
-    task_heads = [
+    task_heading_blocks = [
         b for b in blocks
-        if b.get("kind") == "heading" and b.get("primary_role") in ("task", "rubric", "unknown") and len(b["text"]) <= 60
+        if b.get("kind") == "heading" and b.get("primary_role") == "task" and len(b["text"]) <= 60
     ]
+    if task_heading_blocks:
+        by_file: dict[str, list[dict[str, Any]]] = {}
+        for b in task_heading_blocks:
+            by_file.setdefault(str(b.get("source", "")), []).append(b)
+        # Prefer headings from the main task/manual file; style/rubric/output files
+        # often have their own H1 titles that are not report chapters.
+        main_file = max(by_file, key=lambda f: len(by_file[f]))
+        task_heads = [b for b in by_file[main_file] if not str(b.get("text", "")).strip().startswith("附录")]
+        if len(task_heads) < 4:
+            task_heads = [b for b in task_heading_blocks if not str(b.get("text", "")).strip().startswith("附录")]
+    else:
+        task_heads = [
+            b for b in blocks
+            if b.get("kind") == "heading" and b.get("primary_role") in ("task", "rubric", "unknown") and len(b["text"]) <= 60
+        ]
     chosen_heads = tpl_heads if len(tpl_heads) >= 4 else []
     if not chosen_heads and len(task_heads) >= 4:
         # A lab manual's headings are usually experiment names ("实验一：…"),
@@ -330,9 +408,43 @@ def make_local_outline(workdir: str | Path, force: bool = False) -> dict[str, An
     def heading_text(path: list[dict[str, Any]]) -> str:
         return " ".join(h["text"] for h in path)
 
+    # Group sibling sub-sections under one H1 into a single writing unit when the
+    # document has multiple top-level chapters. This cuts section files/contexts
+    # (e.g. 5.1–5.4 become one chapter unit) while keeping the same headings; the
+    # writer emits h2/h3 blocks for the declared subheadings.
+    grouped: list[tuple[list[dict[str, Any]], list[list[dict[str, Any]]]]] = []
+    for path in leaf_paths:
+        head = path[:1] if path and path[0].get("level") == 1 else path
+        if grouped and grouped[-1][0] == head:
+            grouped[-1][1].append(path)
+        else:
+            grouped.append((head, [path]))
+    can_merge = len(grouped) >= 2 and any(len(paths) >= 2 for _, paths in grouped)
+    merged_units: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = []
+    if can_merge:
+        for head, paths in grouped:
+            if len(paths) >= 2:
+                subs: list[dict[str, Any]] = []
+                seen_sub: set[tuple[int, str]] = set()
+                for p in paths:
+                    for h in p[len(head):]:
+                        if h.get("level") in (2, 3):
+                            key = (int(h["level"]), str(h["text"]).strip())
+                            if key not in seen_sub:
+                                seen_sub.add(key)
+                                subs.append({"level": key[0], "text": key[1]})
+                merged_units.append((head, subs))
+            else:
+                merged_units.append((paths[0], []))
+    else:
+        merged_units = [(path, []) for path in leaf_paths]
+
     units = []
-    for idx, path in enumerate(leaf_paths, start=1):
-        words = {t for t in tokenize(heading_text(path)) if len(t) >= 2 and t.isalnum()}
+    for idx, (path, subheadings) in enumerate(merged_units, start=1):
+        query_text = heading_text(path) + (
+            " " + " ".join(h["text"] for h in subheadings) if subheadings else ""
+        )
+        words = {t for t in tokenize(query_text) if len(t) >= 2 and t.isalnum()}
         scored_reqs = []
         for r in reqs:
             rwords = {t for t in tokenize(r["text"]) if len(t) >= 2 and t.isalnum()}
@@ -340,14 +452,24 @@ def make_local_outline(workdir: str | Path, force: bool = False) -> dict[str, An
             if overlap:
                 scored_reqs.append((overlap, r["id"]))
         scored_reqs.sort(key=lambda item: (-item[0], item[1]))
-        rids = [rid for _, rid in scored_reqs[:3]]
-        units.append({
+        rids = [rid for _, rid in scored_reqs[:4]]
+        if subheadings:
+            goal = (
+                f"围绕「{' / '.join(h['text'] for h in path)}」撰写本章报告内容，"
+                f"必须覆盖子节：{'；'.join(h['text'] for h in subheadings)}。结合真实材料和实验数据，不编造测量结果。"
+            )
+        else:
+            goal = f"围绕「{' / '.join(h['text'] for h in path)}」撰写本节报告内容，结合真实材料和实验数据，不编造测量结果。"
+        unit: dict[str, Any] = {
             "id": f"s{idx:03d}",
             "headings": path,
-            "goal": f"围绕「{' / '.join(h['text'] for h in path)}」撰写本节报告内容，结合真实材料和实验数据，不编造测量结果。",
-            "context_queries": [heading_text(path), " ".join(h["text"] for h in path[-1:])],
+            "goal": goal,
+            "context_queries": [heading_text(path)] + [h["text"] for h in subheadings],
             "requirement_ids": rids,
-        })
+        }
+        if subheadings:
+            unit["subheadings"] = subheadings
+        units.append(unit)
 
     student_meta = _student_meta_all(workdir)
     title = str(student_meta.get("report_title") or "").strip()
@@ -363,6 +485,7 @@ def make_local_outline(workdir: str | Path, force: bool = False) -> dict[str, An
         "meta": meta,
         "style": {},
         "output": "report.docx",
+        "layout": {"h1_page_break": False},
         "requirements": reqs,
         "sections": units,
     }
@@ -578,9 +701,20 @@ def prepare_contexts(workdir: str | Path, char_budget: int = 9000) -> list[Path]
     public_meta = {k: v for k, v in student_all.items() if k in ("report_title", "course_name", "course_code", "submit_date")}
     req_map = {r["id"]: r["text"] for r in outline.get("requirements", [])}
     width = _cover_content_width(workdir)
+    layout = dict(outline.get("layout") or {})
+    target_pages = layout.get("target_body_pages") or layout.get("max_body_pages")
+    total_chars = int(target_pages * 850) if isinstance(target_pages, int) and target_pages > 0 else None
+    weights = [
+        1.0 + 0.55 * len([h for h in (u.get("subheadings") or []) if isinstance(h, dict)])
+        for u in outline["sections"]
+    ]
+    weight_sum = sum(weights) or 1.0
     digest_lines = []
     for u in outline["sections"][:80]:
-        digest_lines.append(f"{u['id']}: " + " / ".join(h["text"] for h in u["headings"]))
+        subs = "；".join(h["text"] for h in (u.get("subheadings") or []))
+        digest_lines.append(
+            f"{u['id']}: " + " / ".join(h["text"] for h in u["headings"]) + (f"（子节：{subs}）" if subs else "")
+        )
     digest = "\n".join(digest_lines)[:6000]
 
     notes = _asset_notes(workdir)
@@ -593,10 +727,20 @@ def prepare_contexts(workdir: str | Path, char_budget: int = 9000) -> list[Path]
     facts = _read_facts(workdir)
     warn_messages = [w["message"] for w in source_warnings(workdir)]
     out_paths = []
-    for unit in outline["sections"]:
+    for unit_idx, unit in enumerate(outline["sections"]):
+        subheadings = [h for h in (unit.get("subheadings") or []) if isinstance(h, dict)]
         req_texts = [req_map[r] for r in unit.get("requirement_ids", []) if r in req_map]
+        budget = None
+        if total_chars:
+            share = total_chars * weights[unit_idx] / weight_sum
+            budget = {
+                "target_chars": int(round(share)),
+                "max_chars": int(round(share * 1.15)),
+                "total_target_chars": total_chars,
+            }
         query = " ".join(
             [h["text"] for h in unit["headings"]]
+            + [h["text"] for h in subheadings]
             + [unit["goal"]]
             + list(unit.get("context_queries", []))
             + req_texts
@@ -625,7 +769,7 @@ def prepare_contexts(workdir: str | Path, char_budget: int = 9000) -> list[Path]
             "material_excerpts": excerpts,
             "source_warnings": warn_messages,
             "rules": [
-                "只输出本小节的 blocks、provenance、unresolved_questions JSON；blocks 中不得放 h1/h2/h3 或 pagebreak，标题由本地大纲生成。",
+                "只输出本小节的 blocks、provenance、unresolved_questions JSON；不得放 h1 或 pagebreak（标题由本地大纲生成）。若本 context 提供 subheadings，则必须在 blocks 中用 h2/h3 块原样写出这些子标题，不得添加其他标题。",
                 "只使用 material_excerpts、figures、user_facts 中的真实信息；严禁编造测量值并声称是本人实测。缺少本人实测数据、截图或参数时，正文不要写【待补充…】等占位字样，改用基于材料、指导书示例或一般原理的描述性表述（如预期现象、判定标准、操作要点、原因分析，或注明“按实验要求/参考示例/预期结果”的说明）把内容写完整；缺失的真实数据写入 unresolved_questions（不进正文，供 Agent 在对话中告知用户）。",
                 "当本节是总结心得/实验体会类内容时，直接以学生第一人称视角写一份贴合本实验步骤与难点的自然心得（收获、关键细节、注意事项、改进方向），不写让用户填心得的占位，不编造过于具体的虚构事故或他人评价。",
                 "figures 是材料中与本节相关的公开图片（含图注与上下文，如拓扑图、接线图、命令截图）。写实验步骤、拓扑、接线或配置时必须参考这些图的图注与上下文，不要忽略图片承载的信息而只写空泛步骤。",
@@ -633,11 +777,41 @@ def prepare_contexts(workdir: str | Path, char_budget: int = 9000) -> list[Path]
                 "source_warnings 列出未能成功解析的材料（如旧版 Office 转换失败）；不得假装读过这些文件，相关部分只能用已知要求与通用知识描述，并在 unresolved_questions 中说明。",
             ],
         }
+        if subheadings:
+            context["subheadings"] = subheadings
+        if budget:
+            context["budget"] = budget
         context["context_hash"] = hashlib.sha256(
             json.dumps(context, ensure_ascii=False, sort_keys=True).encode("utf-8")
         ).hexdigest()
         target = workdir / "contexts" / f"{unit['id']}.json"
         atomic_write_json(target, context)
+        # Compact view for host agents: no repeated outline digest, static rules kept
+        # to one short line, and only asset paths (figure metadata stays in figures).
+        compact: dict[str, Any] = {
+            "section_id": unit["id"],
+            "headings": unit["headings"],
+            "goal": unit["goal"],
+            "requirements_text": req_texts,
+            "content_width_cm": round(width, 2),
+            "public_meta": public_meta,
+            "user_facts": facts,
+            "allowed_asset_paths": [a["path"] for a in compact_assets],
+            "figures": figures,
+            "material_excerpts": excerpts,
+            "source_warnings": warn_messages,
+            "rules": [
+                "仅输出 blocks/provenance/unresolved_questions；不得放 h1/pagebreak；有 subheadings 时必须用 h2/h3 原样写出。",
+                "只用材料中的事实；不写待补占位，缺数据写描述性内容并记入 unresolved_questions；figure.path 必须来自 allowed_asset_paths。",
+            ],
+        }
+        if subheadings:
+            compact["subheadings"] = subheadings
+        if budget:
+            compact["budget"] = budget
+        if notes:
+            compact["asset_notes"] = notes
+        atomic_write_json(workdir / "contexts" / f"{unit['id']}.compact.json", compact)
         out_paths.append(target)
     return out_paths
 
@@ -675,13 +849,43 @@ def validate_section_for_unit(
     for key in set(data) - {"blocks", "provenance", "unresolved_questions"}:
         errors.append(f"$.{key}: 未知字段")
     blocks = data.get("blocks")
+    subheadings = [
+        str(h.get("text", "")).strip()
+        for h in (unit.get("subheadings") or [])
+        if isinstance(h, dict) and str(h.get("text", "")).strip()
+    ]
+    allowed_types = set(SECTION_CONTENT_TYPES)
+    if subheadings:
+        allowed_types.update(SECTION_SUBHEADING_TYPES)
     if not isinstance(blocks, list) or not blocks:
         errors.append("$.blocks: 必须是非空内容块数组")
     else:
         for i, b in enumerate(blocks):
-            if not isinstance(b, dict) or b.get("type") not in SECTION_CONTENT_TYPES:
+            if not isinstance(b, dict) or b.get("type") not in allowed_types:
                 t = b.get("type") if isinstance(b, dict) else None
-                errors.append(f"$.blocks[{i}].type: 不允许 {t!r}；本小节 blocks 只允许 {', '.join(SECTION_CONTENT_TYPES)}（标题由大纲生成）")
+                if subheadings:
+                    msg = f"不允许 {t!r}；本小节 blocks 只允许 {', '.join(SECTION_CONTENT_TYPES + SECTION_SUBHEADING_TYPES)}（h2/h3 只能用于声明过的 subheadings，h1/pagebreak 由本地生成）"
+                else:
+                    msg = f"不允许 {t!r}；本小节 blocks 只允许 {', '.join(SECTION_CONTENT_TYPES)}（标题由大纲生成）"
+                errors.append(f"$.blocks[{i}].type: {msg}")
+        if subheadings and all(isinstance(b, dict) and b.get("type") in allowed_types for b in blocks):
+            declared = set(subheadings)
+            actual: list[str] = []
+            for i, b in enumerate(blocks):
+                if b.get("type") in SECTION_SUBHEADING_TYPES:
+                    text = str(b.get("text", "")).strip()
+                    if text not in declared:
+                        errors.append(f"$.blocks[{i}].text: 子标题 {text!r} 不在本单元声明的 subheadings 中")
+                    else:
+                        actual.append(text)
+            pos = 0
+            for sub in subheadings:
+                try:
+                    idx = actual.index(sub, pos)
+                except ValueError:
+                    errors.append(f"$.blocks: 缺少声明的子标题 {sub!r}（必须在 blocks 中用 h2/h3 块原样写出）")
+                    continue
+                pos = idx + 1
     prov = data.get("provenance", {})
     if prov is not None and not isinstance(prov, dict):
         errors.append("$.provenance: 必须是对象")
@@ -689,7 +893,7 @@ def validate_section_for_unit(
     if uq is not None and (not isinstance(uq, list) or not all(isinstance(x, str) for x in uq)):
         errors.append("$.unresolved_questions: 必须是字符串数组")
 
-    if blocks and all(isinstance(b, dict) and b.get("type") in SECTION_CONTENT_TYPES for b in blocks):
+    if blocks and all(isinstance(b, dict) and b.get("type") in allowed_types for b in blocks):
         try:
             validate_spec_data({"sections": blocks})
         except SpecValidationError as exc:
@@ -875,7 +1079,7 @@ def write_workspace(
     schema = section_output_schema()
     system = (
         "你是实验报告小节撰写器。只输出符合 Schema 的 JSON 对象，不要 Markdown 代码围栏或解释。"
-        "1) blocks 只能包含 p、plain、ref、bullets、table、figure、code，严禁包含 h1/h2/h3/pagebreak（标题由本地脚本按 headings 生成）；"
+        "1) blocks 只能包含 p、plain、ref、bullets、table、figure、code；若 context 提供 subheadings，则必须且只能用 h2/h3 块原样写出这些子标题；严禁包含 h1 或 pagebreak（章标题由本地脚本按 headings 生成）；"
         "2) 只用 material_excerpts、figures、user_facts、public_meta 中的事实与数据。严禁编造测量值并声称是本人实测。缺少本人实测数据、截图或参数时，正文 blocks 里严禁出现【待补充…】等待补占位字样，也不要写“请用户填写”；改用基于材料、指导书示例或一般原理的描述性表述（预期现象、判定标准、操作要点、原因分析，或注明“按实验要求/参考示例/预期结果”的说明）把内容写完整充实，同时把缺少的真实数据写入 unresolved_questions（该字段不进入报告正文，由程序在对话里告知用户）；"
         "3) 语言自然、具体、像真实课程报告，围绕证据与现象分析，少写空洞套话；表格列数必须与表头一致；表格单元格里同样不要写待补占位；"
         "4) figures 是材料中与本节相关的公开图片及其图注、上下文（如拓扑图、接线图、步骤示意、命令截图）。写实验步骤、拓扑、接线、配置命令时必须依据 figures 的图注与上下文展开，不得忽略图片承载的信息而只写空泛步骤；"
@@ -968,6 +1172,23 @@ def write_workspace(
     return stats
 
 
+def _section_char_count(blocks: list[dict[str, Any]]) -> int:
+    """Approximate body characters used for page-budget hints (advisory only)."""
+    total = 0
+    for b in blocks:
+        t = b.get("type")
+        if t in ("p", "plain", "ref", "code"):
+            total += len(str(b.get("text", "")))
+        elif t == "bullets":
+            total += sum(len(str(item)) for item in b.get("items", []) or [])
+        elif t == "table":
+            total += sum(len(str(c)) for c in (b.get("headers") or []))
+            total += sum(len(str(c)) for row in (b.get("rows") or []) for c in row)
+        elif t in ("h2", "h3"):
+            total += len(str(b.get("text", "")))
+    return total
+
+
 def check_sections(workdir: str | Path) -> dict[str, Any]:
     """Validate present section files without requiring missing ones (Skill helper)."""
     workdir = Path(workdir)
@@ -981,6 +1202,8 @@ def check_sections(workdir: str | Path) -> dict[str, Any]:
     stale: list[str] = []
     stale_manual: list[str] = []
     valid = 0
+    char_counts: dict[str, int] = {}
+    over_budget: list[dict[str, Any]] = []
     hashes = _load_section_hashes(workdir)
     for unit in outline["sections"]:
         path = workdir / "sections" / f"{unit['id']}.json"
@@ -989,12 +1212,23 @@ def check_sections(workdir: str | Path) -> dict[str, Any]:
             continue
         try:
             data = read_json(path)
-            validate_section_for_unit(
+            normalized = validate_section_for_unit(
                 unit, data, allowed_assets=allowed, content_width_cm=width
             )
             valid += 1
             ctx_file = workdir / "contexts" / f"{unit['id']}.json"
-            ctx_hash = str(read_json(ctx_file).get("context_hash", "")) if ctx_file.is_file() else ""
+            ctx = read_json(ctx_file) if ctx_file.is_file() else {}
+            ctx_hash = str(ctx.get("context_hash", ""))
+            chars = _section_char_count(normalized["blocks"])
+            char_counts[unit["id"]] = chars
+            budget = ctx.get("budget") if isinstance(ctx.get("budget"), dict) else None
+            if budget and budget.get("max_chars") and chars > int(budget["max_chars"]):
+                over_budget.append({
+                    "section_id": unit["id"],
+                    "char_count": chars,
+                    "target_chars": budget.get("target_chars"),
+                    "max_chars": budget.get("max_chars"),
+                })
             staleness = _section_staleness(unit["id"], ctx_hash, path, hashes)
             if staleness == "stale":
                 stale.append(unit["id"])
@@ -1012,6 +1246,8 @@ def check_sections(workdir: str | Path) -> dict[str, Any]:
         "source_issues": source_issues,
         "stale": stale,
         "stale_manual": stale_manual,
+        "char_counts": char_counts,
+        "over_budget": over_budget,
         "warnings": source_warnings(workdir),
         "complete": not missing and not invalid and not source_issues,
     }
@@ -1080,6 +1316,7 @@ def compose_workspace(
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
 
+    layout = dict(outline.get("layout") or {})
     merged_blocks: list[dict[str, Any]] = []
     prev_heads: list[tuple[int, str]] = []
     for unit, d in unit_data:
@@ -1091,6 +1328,8 @@ def compose_workspace(
             common += 1
         for level, text in heads[common:]:
             block: dict[str, Any] = {"type": f"h{level}", "text": text}
+            if level == 1 and isinstance(layout.get("h1_page_break"), bool):
+                block["page_break"] = layout["h1_page_break"]
             merged_blocks.append(block)
         merged_blocks.extend(copy.deepcopy(d["blocks"]))
         prev_heads = heads
@@ -1155,6 +1394,95 @@ def compose_workspace(
     }
     atomic_write_json(out_dir / f"{out_path.stem}_provenance.json", provenance)
     return out_path
+
+
+def finalize_workspace(
+    workdir: str | Path,
+    *,
+    output_json: str | Path | None = None,
+    docx_path: str | Path | None = None,
+    pdf: bool = False,
+    cover: str | Path | None = None,
+    meta_overrides: dict[str, Any] | None = None,
+    style_overrides: dict[str, Any] | None = None,
+    allow_incomplete_sources: bool = False,
+    min_body_pages: int | None = None,
+    max_body_pages: int | None = None,
+    cover_pages: int | None = None,
+    numbering: str | None = None,
+    node: str | None = None,
+    kit_cli: str | None = None,
+    page_count: int | None = None,
+    skip_check: bool = False,
+) -> dict[str, Any]:
+    """One-shot local finalize: compose -> validate/build -> check-report (0 LLM).
+
+    Layout defaults (page budget, cover pages, numbering) and style come from
+    ``outline.json`` so the caller does not have to repeat them on every rebuild.
+    """
+    workdir = Path(workdir).resolve()
+    outline = read_json(workdir / "outline.json")
+    validate_outline(outline)
+    layout = dict(outline.get("layout") or {})
+    report_json = compose_workspace(
+        workdir,
+        output_json=output_json,
+        cover=cover,
+        meta_overrides=meta_overrides,
+        style_overrides=style_overrides,
+        allow_incomplete_sources=allow_incomplete_sources,
+    )
+    spec = read_json(report_json)
+    if docx_path is not None:
+        docx_target = Path(docx_path).resolve()
+    else:
+        docx_target = (report_json.parent / str(outline.get("output") or "report.docx")).resolve()
+    from .spec import build_from_spec
+
+    build_result = build_from_spec(report_json, output=docx_target, pdf=pdf)
+    result: dict[str, Any] = {
+        "ok": True,
+        "workdir": str(workdir),
+        "report_json": str(report_json),
+        "docx": str(build_result.docx),
+        "pdf": str(build_result.pdf) if build_result.pdf else None,
+        "missing_placeholders": sorted(getattr(build_result, "missing_placeholders", set()) or set()),
+        "check_report": None,
+    }
+    if not skip_check:
+        from .check_report import check_report
+
+        min_p = min_body_pages if min_body_pages is not None else layout.get("min_body_pages")
+        max_p = max_body_pages if max_body_pages is not None else layout.get("max_body_pages")
+        default_cover_pages = 1 if spec.get("cover") else 0
+        cp = cover_pages if cover_pages is not None else int(layout.get("cover_pages", default_cover_pages))
+        num = numbering or str(layout.get("numbering") or "global")
+        check = check_report(
+            build_result.docx,
+            spec_path=report_json,
+            min_body_pages=min_p,
+            max_body_pages=max_p,
+            cover_pages=cp,
+            numbering=num,
+            page_count=page_count,
+            node=node,
+            kit_cli=kit_cli,
+        )
+        result["check_report"] = check
+        result["ok"] = bool(check.get("ok"))
+    prov = report_json.with_name(report_json.stem + "_provenance.json")
+    unresolved: list[str] = []
+    if prov.is_file():
+        prov_data = read_json(prov)
+        unresolved = [
+            str(q)
+            for unit in prov_data.get("units", [])
+            for q in (unit.get("unresolved_questions") or [])
+        ]
+    result["provenance"] = str(prov)
+    result["unresolved_total"] = len(unresolved)
+    result["unresolved_questions"] = unresolved
+    return result
 
 
 def draft_workspace(

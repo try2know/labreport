@@ -7,10 +7,12 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from .capabilities import build_capabilities
 from .draft import (
     check_sections,
     compose_workspace,
     draft_workspace,
+    finalize_workspace,
     make_local_outline,
     plan_workspace,
     prepare_contexts,
@@ -119,6 +121,28 @@ def register_draft_commands(sub: Any) -> None:
     doctor.add_argument("--json", action="store_true", help="输出机器可读 JSON")
     doctor.add_argument("--no-probe", action="store_true", help="只检查注册/安装情况，不实际实例化 Office COM")
 
+    capabilities = sub.add_parser("capabilities", help="输出机器可读的环境、样式预设、命令与限制（0 LLM token；供 Agent 一次查询，不必读源码/探测环境）")
+    capabilities.add_argument("--json", action="store_true", help="输出 JSON（默认也是 JSON，便于 Agent 直接消费）")
+
+    finalize = sub.add_parser("finalize", help="一次完成 compose + validate/build + check-report（0 LLM token；页数/样式预算默认读 outline.layout/style）")
+    finalize.add_argument("--workdir", required=True, help="工作目录")
+    finalize.add_argument("-o", "--output", help="输出 report.json 路径（默认 <workdir>/report.json）")
+    finalize.add_argument("--docx", help="输出 DOCX 路径（默认 <report.json 所在目录>/<outline.output>）")
+    finalize.add_argument("--pdf", action="store_true", help="同时用 LibreOffice 导出 PDF")
+    finalize.add_argument("--cover", help="封面模板路径（优先级高于 student.json 与 outline）")
+    finalize.add_argument("--meta", action="append", default=None, help="覆盖 meta 字段，如 report_title=xxx，可重复")
+    finalize.add_argument("--style", action="append", default=None, help="覆盖 style 字段，如 body_size=12，可重复")
+    finalize.add_argument("--allow-incomplete-sources", action="store_true", help="仅在用户明确确认后，允许关键扫描页未识别时继续")
+    finalize.add_argument("--min-body-pages", type=int, metavar="N", help="覆盖 outline.layout.min_body_pages")
+    finalize.add_argument("--max-body-pages", type=int, metavar="N", help="覆盖 outline.layout.max_body_pages")
+    finalize.add_argument("--cover-pages", type=int, metavar="N", help="覆盖 outline.layout.cover_pages（默认有封面为 1，无封面为 0）")
+    finalize.add_argument("--numbering", choices=("global", "chapter"), help="覆盖 outline.layout.numbering")
+    finalize.add_argument("--node", help="LibreOffice Kit 的 Node 可执行文件（默认自动发现）")
+    finalize.add_argument("--kit-cli", help="LibreOffice Kit CLI 脚本路径（默认自动发现）")
+    finalize.add_argument("--page-count", type=int, help="已知页数；提供时跳过 LibreOffice 渲染")
+    finalize.add_argument("--skip-check", action="store_true", help="只合成/构建，不运行 check-report")
+    finalize.add_argument("--json", action="store_true", help="以 JSON 输出合并结果")
+
     ingest = sub.add_parser("ingest", help="本地抽取 PDF/DOCX/PPTX/文本/图片并缓存（0 LLM token）")
     ingest.add_argument("input", help="材料文件夹或单个文件")
     ingest.add_argument("--workdir", help="工作缓存目录（默认在材料旁的当前目录下新建 <名称>_labreport_work）")
@@ -180,6 +204,50 @@ def register_draft_commands(sub: Any) -> None:
 
 def handle_draft_command(args: Any) -> int | None:
     cmd = args.command
+    if cmd == "capabilities":
+        data = build_capabilities()
+        print(json.dumps(data, ensure_ascii=False, indent=2))
+        return 0
+
+    if cmd == "finalize":
+        workdir = Path(args.workdir)
+        result = finalize_workspace(
+            workdir,
+            output_json=args.output,
+            docx_path=args.docx,
+            pdf=args.pdf,
+            cover=args.cover,
+            meta_overrides=_kv_pairs(args.meta, typed=False),
+            style_overrides=_kv_pairs(args.style, typed=True),
+            allow_incomplete_sources=args.allow_incomplete_sources,
+            min_body_pages=args.min_body_pages,
+            max_body_pages=args.max_body_pages,
+            cover_pages=args.cover_pages,
+            numbering=args.numbering,
+            node=args.node,
+            kit_cli=args.kit_cli,
+            page_count=args.page_count,
+            skip_check=args.skip_check,
+        )
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            print(f"已生成：{result['docx']}")
+            if result.get("pdf"):
+                print(f"已生成 PDF：{result['pdf']}")
+            check = result.get("check_report")
+            if check:
+                status = "通过" if check.get("ok") else "未通过"
+                print(f"check-report：{status}（总页数 {check.get('pages')}，正文 {check.get('body_pages')} 页）")
+                for issue in check.get("issues", [])[:12]:
+                    print(f"  [问题] {issue.get('code')}: {issue.get('message')}")
+                for warning in check.get("warnings", [])[:8]:
+                    print(f"  [提示] {warning.get('code')}: {warning.get('message')}")
+            if result.get("unresolved_total"):
+                print(f"待补充真实信息 {result['unresolved_total']} 项（详见 {result.get('provenance')}）")
+        _print_workdir_warnings(workdir)
+        return 0 if result["ok"] else 1
+
     if cmd == "doctor":
         report = doctor_report(probe=not args.no_probe)
         report["ocr"] = ocr_backend_status()
@@ -273,6 +341,12 @@ def handle_draft_command(args: Any) -> int | None:
                 print(f"- 来源未解析：{src}")
             for warning in summary.get("warnings", [])[:10]:
                 print(f"- 警告：{warning['message']}")
+            if summary.get("over_budget"):
+                parts = [
+                    f"{x['section_id']}（{x['char_count']} > {x['max_chars']}）"
+                    for x in summary["over_budget"][:10]
+                ]
+                print("- 超出参考字符预算：" + "、".join(parts))
             if summary.get("stale") or summary.get("stale_manual"):
                 print(
                     f"- 上下文已变化：{len(summary['stale'])} 个未手动修改的小节可在下次 write 时自动重生成；"

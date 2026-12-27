@@ -318,3 +318,17 @@ client = CachedLLMClient(make_transport_client(cfg), "WORK_DIR")
 - **封面与正文样式仍是“封面模板 + 引擎样式块”模式**，尚不是把任意学校 DOCX 的正文表格逐格保留填充的模板克隆器；需要模板指定封面字段时给封面加占位符。
 - **尚未做评分表逐项语义打勾**：`requirement_ids` 与 `provenance` 提供了追踪基础，但最终“每项评分要求是否写得足够好”仍需用户审阅或后续单独的评分对照工具检查。
 - **真实 PDF/DOCX/PPTX 解析测试与全链路 DOCX 测试**已纳入测试套件并在 CI 安装 `.[dev,pdf,pptx]` 后运行；在不具备这些可选依赖的本机环境会明确显示 `skipped`，而不是伪造通过。
+
+## 11. 低步骤工作流（分节成本优化）
+
+面向宿主 Agent 的分节流程做了以下调整，目标是减少“环境探测、重复读 context、逐页看图、反复 compose”的步骤与上下文：
+
+- **`labreport capabilities --json`**：一次返回版本、默认样式、`style_presets.cn_report_12pt`、`outline.layout` 字段、`check_report` 命令、自动发现的 LibreOffice Kit / soffice 路径、禁止事项。Agent 不再需要读项目源码或探测 Office。
+- **`brief.json.material_facts`**：在本地抽取阶段附加 `data_previews`（CSV/日志预览与行数）、`code_outline`（函数/类、常量、import、预览）、`template_fields`（封面 `{{key}}` 占位符），均经隐私脱敏并限长。Agent 无需逐个打开原始数据/代码/封面。
+- **`contexts/<id>.compact.json`**：去掉 `outline_digest_headings`、长 `rules`、完整资产元数据，只保留写作所需字段（`headings`、`subheadings`、`goal`、`requirements_text`、`material_excerpts`、`figures`、`allowed_asset_paths`、`user_facts`、`source_warnings`）。完整版 `contexts/<id>.json` 仍保留供 `write`/排查使用。
+- **合并章节（`subheadings`）**：`make_local_outline` 在多章文档中把同一 H1 下的多个 H2 合并成一个写作单元，单元带 `subheadings`；`section` 的 `blocks` 必须用 `h2/h3` 原样写出这些子标题（`validate_section_for_unit` 校验齐全、顺序、无额外标题），`compose` 直接输出。单 H1 文档与旧的每节一个标题模式保持兼容。
+- **`outline.layout`**：可声明 `min_body_pages`/`max_body_pages`/`target_body_pages`/`cover_pages`/`numbering`/`h1_page_break`。本地大纲默认 `h1_page_break=false`；`compose` 会把它写入 h1 块，避免每章另起一页导致超页；`finalize` 自动把它作为 `check-report` 的页数/编号参数。
+- **`outline.style` + 预设**：任务书要求 12pt/1.5 倍/24pt 等样式时，把 `capabilities.style_presets.cn_report_12pt` 写进 `outline.json.style` 一次；`finalize`/`check-report` 以 `--spec` 的 style 为准，无需每次重复命令行样式参数。
+- **`labreport finalize --workdir ... --docx ... --json`**：一次完成 `compose → validate → build → check-report`，自动发现 LibreOffice Kit 并输出合并 JSON（`ok`、页数、issues/warnings、`unresolved_questions`）。Skill 规定 `ok=true` 即结束验收，不再渲染 PDF/逐页看图；有 issues 时只改被点名的 section/style/layout，最多重跑一次。
+- **字符预算提示**：当 `outline.layout` 给出 `target_body_pages`/`max_body_pages` 时，`prepare_contexts` 按约 850 字/页给每个单元的 `context.budget` 计算 `target_chars`/`max_chars`（合并章节按子节数加权）；`check-sections` 返回 `char_counts` 与 `over_budget` 列表。预算只用于写作前提示与定位，不会在 compose 中静默截断正文。
+- **Skill 约束**：禁止读源码、禁止 Word COM、禁止常规逐页看图、禁止读 `blocks.json`/全部 contexts；只读 `brief.json`、`outline.json` 与 `compact` 上下文；步骤预算 55–60 步。

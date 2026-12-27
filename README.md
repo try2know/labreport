@@ -31,7 +31,9 @@ LabReport 把「材料理解/正文创作」与「结构校验/文档排版」�
 - **双 AI 入口共用内核**：既可 `labreport draft` 直调 OpenAI 兼容 API / Ollama（内置 token 用量日志与响应缓存），也可用 `skills/labreport` 让宿主 Agent 逐节写 JSON。
 - **真实数据优先**：默认不生成暗中模拟的数据；正文不写 `【待补充…】` 占位，缺实测值改用预期/规范/示例的描述性表述把报告写完整，并将缺失项写入 `unresolved_questions` 与 `*_provenance.json`（合成后在命令行列出，供用户自行决定是否补真实数据）。关键扫描任务页未识别时，写正文与合成报告默认双重拦截。
 - **Schema 约束与预检**：导出标准 JSON Schema（Draft 2020-12）供外部工具或模型结构化输出参考；本地纯 Python 校验给出精确到字段路径的错误；`validate` 可在内存中完整预检而不写报告文件，全程 0 LLM token。
-- **两种底层用法**：命令行 `labreport`（`draft`/`ingest`/`outline`/`plan`/`context`/`write`/`check-sections`/`compose`/`build`/`validate`/`schema`/`init`），或 Python API；报告规范支持 TOML、JSON（YAML 可选）。
+- **两种底层用法**：命令行 `labreport`（`draft`/`ingest`/`outline`/`plan`/`context`/`write`/`check-sections`/`compose`/`finalize`/`build`/`validate`/`check-report`/`capabilities`/`schema`/`init`），或 Python API；报告规范支持 TOML、JSON（YAML 可选）。
+- **交付后本地检查**：`check-report` 在 DOCX 生成后检查总页数/正文页数、页码域、题注/引用、占位符、图片/表格数量和样式；页数用 LibreOffice 统计（自动发现 LibreOffice Kit 或 `soffice`），不使用 Microsoft Word COM。`--json` 返回结构化 `issues`/`warnings`，适合让 Agent 只修复点名的块。
+- **低步骤工作流**：`capabilities --json` 一次给出环境/样式预设/命令；`contexts/<id>.compact.json` 给宿主 Agent 的精简上下文；多章文档中同一 H1 下的多个 H2 自动合并为一个写作单元（`subheadings`，在 blocks 中用 h2/h3 写出）；`finalize` 一次完成 compose+validate+build+check-report，页数/样式/编号默认读 `outline.json` 的 `layout`/`style`，`check-report` 通过即结束，不再逐页渲染看图。
 - **可选 PDF**：`--pdf` 调用本机 LibreOffice 导出；没有 LibreOffice 也可以用 Word 另存为 PDF。
 - **工程化**：自带示例报告、单元测试、CI、通用封面模板和图表脚本。
 

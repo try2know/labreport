@@ -7,6 +7,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
+from .check_report import check_report as run_check_report
+from .check_report import format_check_text
 from .cover import create_cover_docx
 from .draft_cli import handle_draft_command, register_draft_commands
 from .spec import build_from_spec, check_spec_file, report_json_schema
@@ -127,6 +129,43 @@ def _build_parser() -> argparse.ArgumentParser:
         metavar="N",
         help="只保留模板的前 N 个段落作为封面",
     )
+
+    check = sub.add_parser(
+        "check-report",
+        help="检查已生成的 DOCX：页数、题注/引用、样式、页码、占位符",
+    )
+    check.add_argument("docx", help="待检查的 DOCX")
+    check.add_argument(
+        "--spec",
+        help="生成该 DOCX 的内容规范（用于题注/标题/样式对照）",
+    )
+    check.add_argument("--min-body-pages", type=int, metavar="N")
+    check.add_argument("--max-body-pages", type=int, metavar="N")
+    check.add_argument("--cover-pages", type=int, default=1, metavar="N")
+    check.add_argument(
+        "--numbering",
+        choices=("global", "chapter"),
+        default="global",
+        help="题注编号风格；默认连续编号",
+    )
+    check.add_argument(
+        "--page-count",
+        type=int,
+        help="已知页数；提供时跳过 LibreOffice 渲染",
+    )
+    check.add_argument("--node", help="LibreOffice Kit 的 Node 可执行文件")
+    check.add_argument("--kit-cli", help="LibreOffice Kit CLI 脚本路径")
+    check.add_argument("--body-size", type=float)
+    check.add_argument("--line-spacing", type=float)
+    check.add_argument("--first-line-indent", type=float)
+    check.add_argument("--h1-size", type=float)
+    check.add_argument("--h2-size", type=float)
+    check.add_argument("--h3-size", type=float)
+    check.add_argument(
+        "--json",
+        action="store_true",
+        help="以 JSON 输出，便于 Agent 精确修复",
+    )
     register_draft_commands(sub)
     return parser
 
@@ -178,6 +217,31 @@ def _cmd_validate(args) -> int:
     return 0
 
 
+def _cmd_check_report(args) -> int:
+    result = run_check_report(
+        args.docx,
+        spec_path=args.spec,
+        min_body_pages=args.min_body_pages,
+        max_body_pages=args.max_body_pages,
+        cover_pages=args.cover_pages,
+        numbering=args.numbering,
+        page_count=args.page_count,
+        node=args.node,
+        kit_cli=args.kit_cli,
+        body_size=args.body_size,
+        line_spacing=args.line_spacing,
+        first_line_indent=args.first_line_indent,
+        h1_size=args.h1_size,
+        h2_size=args.h2_size,
+        h3_size=args.h3_size,
+    )
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(format_check_text(result))
+    return 0 if result["ok"] else 1
+
+
 def _cmd_init(args) -> int:
     directory = Path(args.directory)
     if directory.exists() and not directory.is_dir():
@@ -215,6 +279,8 @@ def main(argv: list[str] | None = None) -> int:
             return _cmd_schema(args)
         if args.command == "validate":
             return _cmd_validate(args)
+        if args.command == "check-report":
+            return _cmd_check_report(args)
         handled = handle_draft_command(args)
         if handled is not None:
             return handled

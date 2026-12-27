@@ -772,6 +772,75 @@ def _save_assets(raw_buckets: list[dict[str, Any]], workdir: Path) -> list[dict[
     return assets
 
 
+def _material_facts(files_meta: list[dict[str, Any]], all_blocks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Compact, redacted setup facts: data previews, code outline, template fields.
+
+    Deterministic (0 LLM tokens) and bounded, so the agent does not have to open
+    raw CSV/log/code/template files merely to learn parameters and environment.
+    """
+    data_files: list[dict[str, Any]] = []
+    code_files: list[dict[str, Any]] = []
+    template_fields: list[dict[str, Any]] = []
+    for f in files_meta[:40]:
+        roles = set(f.get("roles") or [])
+        if {"personal", "sample"} & roles:
+            continue
+        fblocks = [b for b in all_blocks if b.get("source") == f["file"]]
+        if not fblocks:
+            continue
+        text = "\n".join(str(b.get("text", "")) for b in fblocks).strip()
+        if "data" in roles or f.get("primary_role") == "data":
+            data_files.append({
+                "file": f["file"],
+                "lines": len([ln for ln in text.splitlines() if ln.strip()]),
+                "preview": redact_private_text(text[:900]),
+            })
+        elif "code" in roles or f.get("primary_role") == "code":
+            symbols: list[str] = []
+            for m in re.finditer(
+                r"^(?:async\s+)?def\s+([A-Za-z_][A-Za-z0-9_]*)|^class\s+([A-Za-z_][A-Za-z0-9_]*)",
+                text,
+                re.M,
+            ):
+                name = m.group(1) or m.group(2)
+                if name and name not in symbols:
+                    symbols.append(name)
+            consts: list[str] = []
+            for m in re.finditer(r"^([A-Z][A-Z0-9_]{2,})\s*=\s*(.{1,60})", text, re.M):
+                item = f"{m.group(1)}={m.group(2).strip()}"
+                if item not in consts:
+                    consts.append(item)
+            imports: list[str] = []
+            for m in re.finditer(
+                r"^(?:from\s+([A-Za-z0-9_.]+)\s+import|import\s+([A-Za-z0-9_., ]+))",
+                text,
+                re.M,
+            ):
+                item = (m.group(1) or m.group(2) or "").strip()
+                if item and item not in imports:
+                    imports.append(item[:80])
+            code_files.append({
+                "file": f["file"],
+                "lines": len(text.splitlines()),
+                "functions": symbols[:40],
+                "constants": [redact_private_text(c) for c in consts[:15]],
+                "imports": imports[:15],
+                "preview": redact_private_text(text[:500]),
+            })
+        if "template" in roles:
+            keys = sorted(set(re.findall(r"\{\{\s*([A-Za-z0-9_]+)\s*\}\}", text)))
+            if keys:
+                template_fields.append({"file": f["file"], "placeholder_keys": keys[:30]})
+        probe = {"data": data_files, "code": code_files, "template": template_fields}
+        if len(json.dumps(probe, ensure_ascii=False)) > 6000:
+            break
+    return {
+        "data_previews": data_files[:8],
+        "code_outline": code_files[:8],
+        "template_fields": template_fields[:4],
+    }
+
+
 def ingest_workspace(
     input_dir: str | Path,
     workdir: str | Path,
@@ -1088,8 +1157,9 @@ def ingest_workspace(
         if len(figure_overview) >= 40 or len(json.dumps(figure_overview, ensure_ascii=False)) > 4500:
             break
 
+    material_facts = _material_facts(files_meta, all_blocks)
     brief = {
-        "purpose": "供本地大纲或宿主 Agent 做规划；不包含完整语料。逐节材料在 contexts/<section_id>.json。",
+        "purpose": "供本地大纲或宿主 Agent 做规划；不包含完整语料。逐节材料在 contexts/<section_id>.compact.json（完整版 contexts/<section_id>.json）。",
         "source_file_count": len(files_meta),
         "file_roles": [{"file": f["file"], "roles": f["roles"]} for f in files_meta[:120]],
         "skipped_files": skipped[:30],
@@ -1098,6 +1168,7 @@ def ingest_workspace(
         "requirement_excerpts": excerpts,
         "content_overview": content_overview,
         "figure_overview": figure_overview,
+        "material_facts": material_facts,
         "source_warnings": [
             {
                 "file": redact_private_text(w["file"]),
