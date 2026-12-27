@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "labreport"
-version = "0.2.6"
-description = "Turn PDF/DOCX/PPTX/scanned materials or TOML/JSON specs into a validated Chinese lab report (DOCX/PDF), with local OCR, caching and dual AI entrypoints."
+version = "0.3.0"
+description = "Local-first Chinese lab report pipeline: material ingestion/OCR, schema validation, deterministic DOCX layout, and local check-report/finalize tools, with optional AI writing."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "LabReport contributors" }]
 keywords = ["docx", "report", "chinese", "python-docx", "course-design"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Education",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",

@@ -3,15 +3,42 @@
 > 从 PDF/DOCX 等材料或 TOML/JSON 内容规范，生成排版规范、结构可校验的中文实验 / 课程设计报告。
 
 ![Python](https://img.shields.io/badge/Python-3.11%2B-blue)
+![Version](https://img.shields.io/badge/version-0.3.0-blue)
 ![License](https://img.shields.io/badge/License-MIT-green)
 ![Output](https://img.shields.io/badge/Output-DOCX%20%2F%20PDF-2b579a)
 
-LabReport 把「材料理解/正文创作」与「结构校验/文档排版」分开：
+LabReport 0.3.0 的核心是**本地工具优先**：把材料解析、OCR、检索、Schema 校验、上下文压缩、排版编译、页数/格式检查、报告收尾都做成可重复调用的本地工具；模型只负责可选的大纲规划和逐节正文写作。目标是让报告可验证、可复现、可审计，而不是让模型直接拼 Word。
 
-- **上游材料管线（新增，`0.2.0`）**：读取 PDF、DOCX、PPTX、文本、代码和图片，本地解析、OCR 兜底、按哈希缓存并生成逐节检索上下文；旧版 `.doc`/`.ppt` 自动优先调用本机 Microsoft Word/PowerPoint COM（其次 WPS 实验性后端、LibreOffice）转换为 `.docx`/`.pptx` 再解析，转换失败给出警告并继续；文档内嵌图片会连同图注与前后文一起进入对应小节的 `figures`，支持文本模型按图注上下文写作，也支持 `--vision` 把图片发给多模态模型或由宿主 Agent 直接查看；支持 **CLI 直调 OpenAI 兼容 API / 本地 Ollama**，或 **宿主 Agent 薄 Skill** 两种写作入口，最后统一合成为 `report.json`。
-- **下游确定性引擎**：**默认不生成封面**、直接从正文第一页排版；指定 `cover`（规范字段、`--cover` 或 `student.json.cover`）时才套用学校 DOCX 封面模板并在本地填入学籍占位。按 Schema 校验后的 TOML/JSON 内容块本地组装 Word，可配置宋体五号/黑体标题/1.5 倍行距等中文排版规范，并可通过 LibreOffice 导出 PDF。下游渲染全程 **0 LLM token**。
+- **本地工具链**：`capabilities`、`ingest`、`schema`、`validate`、`compose`、`finalize`、`check-report` 等都在本机运行；本地步骤不调用 LLM、不消耗模型 token。
+- **可选 AI 写作**：`draft` 既可直调 OpenAI 兼容 API / 本地 Ollama，也可由宿主 Agent 按 `skills/labreport` 逐节写 JSON；AI 只进入“大纲/正文”环节，不进入结构和版式验收。
+- **输出可验收**：`finalize` 用本地编排把合成、构建、页数/样式检查一次跑完；`check-report` 只依赖 LibreOffice Kit / soffice，不依赖 Microsoft Word COM；检查结果以结构化 `issues`/`warnings` 返回，便于定位和重试。
+- **材料入口与断点续跑（0.2.0 引入）**：读取 PDF、DOCX、PPTX、文本、代码和图片，本地解析、OCR 兜底、按哈希缓存并生成逐节检索上下文；旧版 `.doc`/`.ppt` 可按本机可用的 Office/WPS/LibreOffice 后端转换，失败时给出警告并继续。
+- **下游确定性引擎**：按 Schema 校验后的内容块本地组装 Word，可配置宋体/黑体/行距、封面模板、表格、插图、代码块和页码；下游渲染与验收全程 **0 LLM token**。
 
 本项目是从一次 30 余页课程设计报告的实际生成流程中抽出来的，仓库内附带通用封面模板、功能示例、图表生成脚本、单元测试和 GitHub Actions。学校校徽和原课程报告内容不随仓库分发。
+
+## 0.3.0：本地工具成为验收中心
+
+- `capabilities --json` 一次给出环境、命令、默认样式、`style_presets`、`outline.layout`、`check-report` 命令与自动发现的 LibreOffice Kit/soffice 路径，减少运行中的环境探测。
+- `finalize` 一条命令完成 `compose → validate → build → check-report`，页数/样式/编号默认读取 `outline.json` 的 `layout`/`style`，检查通过即结束，不再把逐页渲染看图作为常规验收。
+- `contexts/<id>.compact.json` 提供精简上下文；同一 H1 下的多个 H2 合并为写作单元（`subheadings`）；本地大纲可输出 `budget` 并在 `check-sections` 中提示超限小节。
+- `check-report` 自动发现 LibreOffice Kit，清理临时目录时不再因 Windows safe-delete 钩子让命令异常退出；检查项包括总页数/正文页数、页码域、标题、题注/引用、编号、占位符、样式、图表数量和元数据。
+- 本地工具不替代内容判断：`check-report` 检查结构/格式/页码/题注引用，不判断事实和语义；语义、数值与题注口径仍由用户或上层 Agent 复核。
+
+## 本地工具链
+
+| 工具 | 作用 | 是否调用 LLM |
+|---|---|---|
+| `capabilities --json` | 环境/命令/样式预设/Kit 路径发现 | 否 |
+| `ingest` / `draft --plan-only` | PDF/DOCX/PPTX/OCR/文本/代码解析，生成材料摘要、上下文和检索片段 | 否 |
+| `schema` / `validate` | 结构 Schema 导出、内存预检、精确字段路径报错 | 否 |
+| `compose` / `finalize` | 合并论文内容、构建 DOCX、页数/样式检查；PDF 可选（`--pdf`） | 否 |
+| `check-report` | 核对页数、页码、标题、题注/引用、占位符、样式、图表、元数据 | 否 |
+| `usage.jsonl` / 响应缓存 | 计量模型用量、复用历史响应、断点续跑 | 否（仅记录/缓存） |
+
+**这些本地工具是报告的“验收器”和“编译器”**：模型可以建议怎么写，但不能替代 Schema 校验、排版、分页和结构检查；项目也不要求模型在生成后反复“看图猜版式”。
+
+版本说明见 [CHANGELOG.md](CHANGELOG.md)。
 
 <p align="center">
   <img src="docs/preview-cover.png" alt="示例封面" width="42%">
@@ -94,15 +121,16 @@ python -m labreport build "out/report.json" --pdf
 
 **方式 B：零规划模型准备 + 宿主 Agent 薄 Skill**
 
-先只用本地脚本把材料和上下文包准备好（0 LLM token），再让 Codex / Claude Code 等支持 Skill 的 Agent 使用仓库里的 [`skills/labreport/SKILL.md`](skills/labreport/SKILL.md) 逐节写 JSON：
+先只用本地脚本把材料、上下文和验收能力准备好（0 LLM token），再让 Codex / Claude Code 等支持 Skill 的 Agent 使用仓库里的 [`skills/labreport/SKILL.md`](skills/labreport/SKILL.md) 逐节写 JSON：
 
 ```powershell
+python -m labreport capabilities --json
 python -m labreport draft "材料目录" --workdir "work_cache" --local-outline --plan-only
 # 宿主 Agent 按 skills/labreport/SKILL.md 逐节写 work_cache/sections/<id>.json 后：
-python -m labreport compose --workdir "work_cache" -o "out/report.json"
-python -m labreport validate "out/report.json"
-python -m labreport build "out/report.json"
+python -m labreport finalize --workdir "work_cache" --docx "out/report.docx" --json
 ```
+
+`finalize` 会在本地完成 compose、构建和 `check-report`；需要单独控制构建步骤时，仍可使用 `compose → validate → build` 或直接 `check-report`。
 
 默认不生成封面；如需封面和学籍信息，在 `work_cache/student.json` 本地填 `cover` 路径与姓名学号（学籍只在本地合并，不送给模型），并在 `facts.md` 补充真实实验数据；文档内嵌图片的图注与上下文会自动进入 `contexts/<id>.json` 的 `figures`，只有没有上下文的独立图片才需要在 `asset_notes.md` 补充说明。扫描 PDF 的本地 OCR 默认用 RapidOCR（`pip install -e ".[ocr]"`，纯本地运行、自带中英文模型），Tesseract 作为回退。
 
@@ -292,6 +320,8 @@ labreport/
 │   ├── styles.py           # 字体 / 字号 / 行距等样式配置
 │   ├── spec.py             # TOML/JSON/YAML 读取、预检与构建入口
 │   ├── json_schema.py      # JSON Schema 导出与纯 Python 校验
+│   ├── capabilities.py     # 环境/命令/样式预设/LibreOffice Kit 本地发现
+│   ├── check_report.py     # 本地页数、页码、题注/引用、占位符与样式检查
 │   ├── ingest.py           # 本地 PDF/DOCX/PPTX/文本/图片抽取、图注上下文、OCR 与缓存
 │   ├── office_convert.py   # 旧版 .doc/.ppt 转换：本机 Office COM / WPS(实验性) / LibreOffice 与后端检测
 │   ├── retrieval.py        # 中文友好 BM25 检索与提示脱敏
@@ -309,6 +339,7 @@ labreport/
 ├── scripts/                # 维护者脚本（重新生成封面模板）
 ├── tests/                  # unittest 测试
 ├── docs/                   # 详细文档与示例预览图
+├── CHANGELOG.md            # 版本变更记录
 ├── pyproject.toml
 └── README.md
 ```
